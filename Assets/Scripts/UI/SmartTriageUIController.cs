@@ -605,13 +605,13 @@ namespace SmartTriage.UI
             var presetRow = CreateHorizontalRow("PresetRow", content, 32f, 6f);
             CreatePillButton("PresetDeepSeek", presetRow.transform, "DeepSeek", TriagePalette.UiCardHover, 0f, 32f, () =>
             {
-                _endpointInput.text = "https://api.deepseek.com/v1/chat/completions";
+                _endpointInput.text = "https://api.deepseek.com/chat/completions";
                 _modelInput.text = "deepseek-chat";
                 _settingsStatusText.text = "已填入 DeepSeek 官方配置，请填写您的 API Key 后保存。";
             }, flexW: 1f, fontSize: 13);
             CreatePillButton("PresetR1", presetRow.transform, "DeepSeek-R1", TriagePalette.UiCardHover, 0f, 32f, () =>
             {
-                _endpointInput.text = "https://api.deepseek.com/v1/chat/completions";
+                _endpointInput.text = "https://api.deepseek.com/chat/completions";
                 _modelInput.text = "deepseek-reasoner";
                 _settingsStatusText.text = "已填入 DeepSeek-R1 配置，请填写您的 API Key 后保存。";
             }, flexW: 1f, fontSize: 13);
@@ -629,11 +629,22 @@ namespace SmartTriage.UI
             }, flexW: 1f, fontSize: 13);
 
             SetLayoutElement(CreateText("LblUrl", content, "API 接口地址 (Endpoint URL)：", 14, FontStyles.Normal, TriagePalette.UiTextSecondary).gameObject, prefH: 20f);
-            _endpointInput = CreateInputField("EndpointInput", content, "https://api.deepseek.com/v1/chat/completions", 40f, false);
+            _endpointInput = CreateInputField("EndpointInput", content, "https://api.deepseek.com/chat/completions", 40f, false);
 
             SetLayoutElement(CreateText("LblKey", content, "API Key：", 14, FontStyles.Normal, TriagePalette.UiTextSecondary).gameObject, prefH: 20f);
-            _apiKeyInput = CreateInputField("ApiKeyInput", content, "sk-xxxxxxxxxxxxxxxxxxxxxxxx", 40f, false);
+            var keyRow = CreateHorizontalRow("KeyRow", content, 40f, 6f);
+            _apiKeyInput = CreateInputField("ApiKeyInput", keyRow.transform, "sk-xxxxxxxxxxxxxxxxxxxxxxxx", 40f, false);
+            SetLayoutElement(_apiKeyInput.gameObject, flexW: 1f, prefH: 40f);
             _apiKeyInput.contentType = TMP_InputField.ContentType.Password;
+            TextMeshProUGUI toggleKeyTxt = null;
+            var toggleKeyBtn = CreatePillButton("ToggleKeyBtn", keyRow.transform, "显示", TriagePalette.UiCardHover, 58f, 40f, () =>
+            {
+                bool isPwd = _apiKeyInput.contentType == TMP_InputField.ContentType.Password;
+                _apiKeyInput.contentType = isPwd ? TMP_InputField.ContentType.Standard : TMP_InputField.ContentType.Password;
+                _apiKeyInput.ForceLabelUpdate();
+                if (toggleKeyTxt != null) toggleKeyTxt.text = isPwd ? "隐藏" : "显示";
+            }, fontSize: 13);
+            toggleKeyTxt = toggleKeyBtn.GetComponentInChildren<TextMeshProUGUI>();
 
             SetLayoutElement(CreateText("LblModel", content, "模型名称 (Model)：", 14, FontStyles.Normal, TriagePalette.UiTextSecondary).gameObject, prefH: 20f);
             _modelInput = CreateInputField("ModelInput", content, "deepseek-chat", 40f, false);
@@ -970,11 +981,14 @@ namespace SmartTriage.UI
         private void OnClickTestAPI()
         {
             ApplySettingsInputsToClient();
+            _settingsStatusText.color = TriagePalette.UiAccentSky;
             _settingsStatusText.text = "正在测试接口连通性...";
+            RebuildParentLayouts(_settingsStatusText.transform);
             aiClient.TestConnection((ok, msg) =>
             {
                 _settingsStatusText.color = ok ? TriagePalette.UrgencyRoutine : TriagePalette.UrgencyEmergency;
                 _settingsStatusText.text = msg;
+                RebuildParentLayouts(_settingsStatusText.transform);
             });
         }
 

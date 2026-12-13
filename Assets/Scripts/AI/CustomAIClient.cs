@@ -10,7 +10,7 @@ namespace SmartTriage.AI
     [Serializable]
     public class AIConfig
     {
-        public string endpointUrl = "https://api.deepseek.com/v1/chat/completions";
+        public string endpointUrl = "https://api.deepseek.com/chat/completions";
         public string apiKey = "";
         public string modelName = "deepseek-chat";
         public string systemPrompt =
@@ -23,7 +23,14 @@ namespace SmartTriage.AI
     }
 
     [Serializable]
-    public class ChatMessageDto
+    public class ChatRequestMessageDto
+    {
+        public string role;
+        public string content;
+    }
+
+    [Serializable]
+    public class ChatResponseMessageDto
     {
         public string role;
         public string content;
@@ -34,9 +41,21 @@ namespace SmartTriage.AI
     public class ChatCompletionRequest
     {
         public string model;
-        public List<ChatMessageDto> messages = new List<ChatMessageDto>();
+        public List<ChatRequestMessageDto> messages = new List<ChatRequestMessageDto>();
         public float temperature = 0.4f;
-        public int max_tokens = 1024;
+        public int max_tokens = 2048;
+        public bool stream = false;
+    }
+
+    /// <summary>
+    /// Reasoning models (e.g. deepseek-reasoner) do not support sampling parameters like temperature.
+    /// </summary>
+    [Serializable]
+    public class ReasoningCompletionRequest
+    {
+        public string model;
+        public List<ChatRequestMessageDto> messages = new List<ChatRequestMessageDto>();
+        public int max_tokens = 2048;
         public bool stream = false;
     }
 
@@ -44,7 +63,7 @@ namespace SmartTriage.AI
     public class ChatChoiceDto
     {
         public int index;
-        public ChatMessageDto message;
+        public ChatResponseMessageDto message;
     }
 
     [Serializable]
@@ -63,7 +82,8 @@ namespace SmartTriage.AI
     }
 
     /// <summary>
-    /// OpenAI-compatible custom API client (DeepSeek, OpenAI, Qwen, Ollama, etc.) with local persistence & offline fallback.
+    /// OpenAI / DeepSeek Chat Completions API client with local persistence & offline fallback.
+    /// Matches https://api-docs.deepseek.com/zh-cn/api/create-chat-completion/
     /// </summary>
     public class CustomAIClient : MonoBehaviour
     {
@@ -72,7 +92,7 @@ namespace SmartTriage.AI
         public AIConfig Config { get; private set; } = new AIConfig();
         public bool IsRequestInFlight { get; private set; }
 
-        private readonly List<ChatMessageDto> _history = new List<ChatMessageDto>();
+        private readonly List<ChatRequestMessageDto> _history = new List<ChatRequestMessageDto>();
 
         private void Awake()
         {
@@ -100,13 +120,15 @@ namespace SmartTriage.AI
         {
             Config = newConfig ?? new AIConfig();
             Config.endpointUrl = NormalizeEndpoint(Config.endpointUrl);
+            Config.apiKey = Config.apiKey != null ? Config.apiKey.Trim() : "";
+            Config.modelName = Config.modelName != null ? Config.modelName.Trim() : "deepseek-chat";
             PlayerPrefs.SetString(PrefsKey, JsonUtility.ToJson(Config));
             PlayerPrefs.Save();
         }
 
         public void ApplyDeepSeekPreset()
         {
-            Config.endpointUrl = "https://api.deepseek.com/v1/chat/completions";
+            Config.endpointUrl = "https://api.deepseek.com/chat/completions";
             if (string.IsNullOrWhiteSpace(Config.modelName) || Config.modelName.StartsWith("gpt"))
                 Config.modelName = "deepseek-chat";
             SaveConfig(Config);
@@ -120,16 +142,20 @@ namespace SmartTriage.AI
         public static string NormalizeEndpoint(string url)
         {
             if (string.IsNullOrWhiteSpace(url))
-                return "https://api.deepseek.com/v1/chat/completions";
+                return "https://api.deepseek.com/chat/completions";
+
             url = url.Trim().TrimEnd('/');
-            if (!url.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase))
-            {
-                if (url.EndsWith("/v1", StringComparison.OrdinalIgnoreCase))
-                    url += "/chat/completions";
-                else if (!url.Contains("/chat/completions", StringComparison.OrdinalIgnoreCase))
-                    url += "/v1/chat/completions";
-            }
-            return url;
+            if (url.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase))
+                return url;
+
+            if (url.EndsWith("/v1", StringComparison.OrdinalIgnoreCase))
+                return url + "/chat/completions";
+
+            // Official DeepSeek docs use https://api.deepseek.com/chat/completions (without mandatory /v1)
+            if (url.Contains("api.deepseek.com", StringComparison.OrdinalIgnoreCase))
+                return url + "/chat/completions";
+
+            return url + "/v1/chat/completions";
         }
 
         public bool HasValidApiKey()
@@ -151,8 +177,8 @@ namespace SmartTriage.AI
             if (!HasValidApiKey() && !IsLocalEndpoint(Config.endpointUrl))
             {
                 string offlineReply = BuildOfflineTriageFallback(userMessage, clinicalContextSummary);
-                _history.Add(new ChatMessageDto { role = "user", content = userMessage });
-                _history.Add(new ChatMessageDto { role = "assistant", content = offlineReply });
+                _history.Add(new ChatRequestMessageDto { role = "user", content = userMessage });
+                _history.Add(new ChatRequestMessageDto { role = "assistant", content = offlineReply });
                 onCompleted?.Invoke(true, offlineReply);
                 return;
             }
@@ -178,19 +204,14 @@ namespace SmartTriage.AI
         private IEnumerator TestConnectionCoroutine(Action<bool, string> onCompleted)
         {
             IsRequestInFlight = true;
-            var reqPayload = new ChatCompletionRequest
+            string model = string.IsNullOrWhiteSpace(Config.modelName) ? "deepseek-chat" : Config.modelName.Trim();
+            var messages = new List<ChatRequestMessageDto>
             {
-                model = string.IsNullOrWhiteSpace(Config.modelName) ? "deepseek-chat" : Config.modelName.Trim(),
-                temperature = 0.2f,
-                max_tokens = 32,
-                stream = false,
-                messages = new List<ChatMessageDto>
-                {
-                    new ChatMessageDto { role = "user", content = "请回复：连接成功" }
-                }
+                new ChatRequestMessageDto { role = "user", content = "请回复：连接成功" }
             };
 
-            yield return ExecuteHttp(reqPayload, (ok, reply, elapsedMs) =>
+            string bodyJson = SerializeRequestJson(model, messages, 0.2f, 512);
+            yield return ExecuteHttp(bodyJson, (ok, reply, elapsedMs) =>
             {
                 IsRequestInFlight = false;
                 if (ok)
@@ -207,7 +228,7 @@ namespace SmartTriage.AI
         {
             IsRequestInFlight = true;
 
-            var messages = new List<ChatMessageDto>();
+            var messages = new List<ChatRequestMessageDto>();
             var sysSb = new StringBuilder();
             sysSb.Append(string.IsNullOrWhiteSpace(Config.systemPrompt)
                 ? "你是专业的医疗导诊AI助手，请用简洁清晰中文给出科室推荐与就医注意。"
@@ -219,49 +240,73 @@ namespace SmartTriage.AI
                 sysSb.Append(clinicalContextSummary);
             }
 
-            messages.Add(new ChatMessageDto { role = "system", content = sysSb.ToString() });
+            messages.Add(new ChatRequestMessageDto { role = "system", content = sysSb.ToString() });
 
-            // Keep last 8 turns to control token budget
             int startIdx = Mathf.Max(0, _history.Count - 16);
             for (int i = startIdx; i < _history.Count; i++)
             {
                 messages.Add(_history[i]);
             }
-            messages.Add(new ChatMessageDto { role = "user", content = userMessage });
+            messages.Add(new ChatRequestMessageDto { role = "user", content = userMessage });
 
-            var payload = new ChatCompletionRequest
-            {
-                model = string.IsNullOrWhiteSpace(Config.modelName) ? "deepseek-chat" : Config.modelName.Trim(),
-                temperature = Mathf.Clamp(Config.temperature, 0f, 1.5f),
-                max_tokens = 1200,
-                stream = false,
-                messages = messages
-            };
+            string model = string.IsNullOrWhiteSpace(Config.modelName) ? "deepseek-chat" : Config.modelName.Trim();
+            string bodyJson = SerializeRequestJson(model, messages, Mathf.Clamp(Config.temperature, 0f, 1.5f), 2048);
 
-            yield return ExecuteHttp(payload, (ok, reply, _) =>
+            yield return ExecuteHttp(bodyJson, (ok, reply, _) =>
             {
                 IsRequestInFlight = false;
                 if (ok)
                 {
-                    _history.Add(new ChatMessageDto { role = "user", content = userMessage });
-                    _history.Add(new ChatMessageDto { role = "assistant", content = reply });
+                    _history.Add(new ChatRequestMessageDto { role = "user", content = userMessage });
+                    _history.Add(new ChatRequestMessageDto { role = "assistant", content = reply });
                 }
                 onCompleted?.Invoke(ok, reply);
             });
         }
 
-        private IEnumerator ExecuteHttp(ChatCompletionRequest payload, Action<bool, string, long> callback)
+        private static string SerializeRequestJson(
+            string model,
+            List<ChatRequestMessageDto> messages,
+            float temperature,
+            int maxTokens)
+        {
+            // deepseek-reasoner does not support sampling params (temperature, top_p, etc.)
+            bool isReasoningModel = model.Contains("reasoner", StringComparison.OrdinalIgnoreCase);
+            if (isReasoningModel)
+            {
+                var rPayload = new ReasoningCompletionRequest
+                {
+                    model = model,
+                    messages = messages,
+                    max_tokens = maxTokens,
+                    stream = false
+                };
+                return JsonUtility.ToJson(rPayload);
+            }
+
+            var payload = new ChatCompletionRequest
+            {
+                model = model,
+                messages = messages,
+                temperature = temperature,
+                max_tokens = maxTokens,
+                stream = false
+            };
+            return JsonUtility.ToJson(payload);
+        }
+
+        private IEnumerator ExecuteHttp(string bodyJson, Action<bool, string, long> callback)
         {
             string url = NormalizeEndpoint(Config.endpointUrl);
-            string bodyJson = JsonUtility.ToJson(payload);
             byte[] bodyRaw = Encoding.UTF8.GetBytes(bodyJson);
 
             var sw = System.Diagnostics.Stopwatch.StartNew();
             using var req = new UnityWebRequest(url, UnityWebRequest.kHttpVerbPOST);
             req.uploadHandler = new UploadHandlerRaw(bodyRaw);
             req.downloadHandler = new DownloadHandlerBuffer();
-            req.timeout = 45;
-            req.SetRequestHeader("Content-Type", "application/json; charset=utf-8");
+            req.timeout = 60;
+            req.SetRequestHeader("Content-Type", "application/json");
+            req.SetRequestHeader("Accept", "application/json");
             if (!string.IsNullOrWhiteSpace(Config.apiKey))
             {
                 req.SetRequestHeader("Authorization", "Bearer " + Config.apiKey.Trim());
@@ -274,7 +319,7 @@ namespace SmartTriage.AI
 
             if (req.result != UnityWebRequest.Result.Success)
             {
-                string errDetail = req.error;
+                string errDetail = $"{req.responseCode} {req.error}";
                 if (!string.IsNullOrEmpty(rawResp))
                 {
                     try
@@ -282,6 +327,8 @@ namespace SmartTriage.AI
                         var errObj = JsonUtility.FromJson<ChatCompletionResponse>(rawResp);
                         if (errObj?.error != null && !string.IsNullOrEmpty(errObj.error.message))
                             errDetail = $"{req.responseCode}: {errObj.error.message}";
+                        else
+                            errDetail = $"{req.responseCode}: {rawResp}";
                     }
                     catch { /* ignore parse error */ }
                 }
@@ -325,7 +372,7 @@ namespace SmartTriage.AI
         private static string BuildOfflineTriageFallback(string userMsg, string contextSummary)
         {
             var sb = new StringBuilder();
-            sb.AppendLine("【离线预问诊提示】（当前尚未填写外部大模型 API Key，可随时点击右上角 ⚙ 接入 DeepSeek 等兼容接口）");
+            sb.AppendLine("【离线预问诊提示】（当前尚未填写外部大模型 API Key，可随时点击右上角【API设置】接入 DeepSeek 等兼容接口）");
             if (!string.IsNullOrWhiteSpace(contextSummary))
             {
                 sb.AppendLine();
