@@ -138,36 +138,36 @@ namespace SmartTriage.Data
                 regionId = BodyRegionId.LeftArm,
                 displayName = "左上肢",
                 subtitle = "左肩 · 肱骨 · 左肘 · 左手腕",
-                focusPoint = new Vector3(0.22f, 1.14f, 0.01f),
-                focusDistance = 0.95f,
-                focusAngles = new Vector3(12f, 24f, 0f)
-            },
-            new BodyRegionInfo
-            {
-                regionId = BodyRegionId.RightArm,
-                displayName = "右上肢",
-                subtitle = "右肩 · 肱骨 · 右肘 · 右手腕",
                 focusPoint = new Vector3(-0.22f, 1.14f, 0.01f),
                 focusDistance = 0.95f,
                 focusAngles = new Vector3(12f, -24f, 0f)
             },
             new BodyRegionInfo
             {
+                regionId = BodyRegionId.RightArm,
+                displayName = "右上肢",
+                subtitle = "右肩 · 肱骨 · 右肘 · 右手腕",
+                focusPoint = new Vector3(0.22f, 1.14f, 0.01f),
+                focusDistance = 0.95f,
+                focusAngles = new Vector3(12f, 24f, 0f)
+            },
+            new BodyRegionInfo
+            {
                 regionId = BodyRegionId.LeftLeg,
                 displayName = "左下肢",
                 subtitle = "左髋 · 股骨 · 左膝 · 左踝足",
-                focusPoint = new Vector3(0.11f, 0.48f, 0.02f),
+                focusPoint = new Vector3(-0.11f, 0.48f, 0.02f),
                 focusDistance = 1.15f,
-                focusAngles = new Vector3(10f, 18f, 0f)
+                focusAngles = new Vector3(10f, -18f, 0f)
             },
             new BodyRegionInfo
             {
                 regionId = BodyRegionId.RightLeg,
                 displayName = "右下肢",
                 subtitle = "右髋 · 股骨 · 右膝 · 右踝足",
-                focusPoint = new Vector3(-0.11f, 0.48f, 0.02f),
+                focusPoint = new Vector3(0.11f, 0.48f, 0.02f),
                 focusDistance = 1.15f,
-                focusAngles = new Vector3(10f, -18f, 0f)
+                focusAngles = new Vector3(10f, 18f, 0f)
             }
         };
 
@@ -429,7 +429,7 @@ namespace SmartTriage.Data
                     layer = AnatomyLayerType.DeepOrgan,
                     visualKind = TissueVisualKind.Liver,
                     objFileName = "Organ_Liver",
-                    explodeOffset = new Vector3(-0.24f, 0.06f, 0.08f),
+                    explodeOffset = new Vector3(0.22f, 0.06f, 0.08f),
                     description = "位于右上腹肋缘下的代谢与解毒器官肝脏及胆囊。",
                     defaultDepartment = "肝胆外科",
                     secondaryDepartment = "消化内科 / 感染科",
@@ -452,7 +452,7 @@ namespace SmartTriage.Data
                     layer = AnatomyLayerType.DeepOrgan,
                     visualKind = TissueVisualKind.Stomach,
                     objFileName = "Organ_Stomach",
-                    explodeOffset = new Vector3(0.24f, 0.06f, 0.12f),
+                    explodeOffset = new Vector3(-0.22f, 0.06f, 0.12f),
                     description = "位于中上腹偏左的消化器官胃与十二指肠。",
                     defaultDepartment = "消化内科",
                     secondaryDepartment = "胃肠外科",

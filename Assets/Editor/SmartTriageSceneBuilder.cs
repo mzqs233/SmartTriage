@@ -33,8 +33,18 @@ namespace SmartTriage.EditorTools
             if (urpLit == null)
                 throw new System.Exception("Universal Render Pipeline/Lit shader not found.");
 
-            var opaqueMat = CreateOrUpdateMaterial("Assets/Materials/AnatomyOpaque.mat", urpLit, false, 0.58f, 0.04f);
-            var skinMat = CreateOrUpdateMaterial("Assets/Materials/AnatomySkinTransparent.mat", urpLit, true, 0.72f, 0.05f);
+            var skinFresnel = Shader.Find("SmartTriage/MedicalSkinFresnel") ?? urpLit;
+
+            var opaqueMat = CreateOrUpdateMaterial("Assets/Materials/AnatomyOpaque.mat", urpLit, false, 0.48f, 0.03f);
+            var skinMat = CreateOrUpdateMaterial("Assets/Materials/AnatomySkinTransparent.mat", skinFresnel, true, 0.72f, 0.05f);
+            if (skinFresnel.name == "SmartTriage/MedicalSkinFresnel")
+            {
+                skinMat.SetColor("_BaseColor", TriagePalette.SkinShell);
+                skinMat.SetColor("_RimColor", TriagePalette.FromHex("#7DD3FC"));
+                skinMat.SetFloat("_RimPower", 2.3f);
+                skinMat.SetFloat("_RimStrength", 1.15f);
+                EditorUtility.SetDirty(skinMat);
+            }
             var pedestalMat = CreateOrUpdateMaterial("Assets/Materials/ClinicalPedestal.mat", urpLit, false, 0.65f, 0.35f);
             pedestalMat.SetColor("_BaseColor", TriagePalette.PedestalBase);
 
