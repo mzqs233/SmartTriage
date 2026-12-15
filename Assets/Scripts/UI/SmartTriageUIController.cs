@@ -107,6 +107,8 @@ namespace SmartTriage.UI
         private RectTransform _modalElevatorPinRt;
         private readonly Dictionary<string, RectTransform> _modalSiblingRoomTags = new Dictionary<string, RectTransform>();
         private readonly List<StyledButtonRef> _modalFloorBtns = new List<StyledButtonRef>();
+        private readonly List<StyledButtonRef> _modalDeptSwitchBtns = new List<StyledButtonRef>();
+        private readonly List<bool> _modalDeptSwitchIsEmergency = new List<bool>();
         private HospitalRoomInfo _modalActiveRoom;
 
         private RectTransform _rootCanvasRect;
@@ -1751,6 +1753,8 @@ namespace SmartTriage.UI
 
             // Populate clickable department chips so patient can inspect Primary + Secondary rooms on the 3D map
             ClearChildren(_modalDeptSwitchRoot);
+            _modalDeptSwitchBtns.Clear();
+            _modalDeptSwitchIsEmergency.Clear();
             var deptsToShow = new List<string> { result.primaryDepartment };
             if (result.secondaryDepartments != null)
             {
@@ -1763,25 +1767,33 @@ namespace SmartTriage.UI
 
             for (int i = 0; i < deptsToShow.Count; i++)
             {
+                int btnIdx = i;
                 string dept = deptsToShow[i];
                 var mappedRoom = HospitalDirectory.FindRoomForDepartment(dept);
                 bool isPrimary = i == 0;
+                bool isEmerg = (isPrimary && result.isEmergency) || dept.Contains("急诊");
                 string tag = isPrimary ? "[首推]" : "[备选]";
-                CreateStyledButton(
+                var btnRef = CreateStyledButton(
                     $"ModalDeptChip_{i}",
                     _modalDeptSwitchRoot,
                     $"{tag} {dept}  ({mappedRoom.floor}楼 {mappedRoom.roomNumber})",
-                    isPrimary ? TriagePalette.UiAccentTealSoft : TriagePalette.UiSurface,
-                    isPrimary ? TriagePalette.UiAccentTeal : TriagePalette.UiBorder,
-                    isPrimary ? TriagePalette.UiAccentTealHover : TriagePalette.UiTextPrimary,
+                    TriagePalette.UiSurface,
+                    TriagePalette.UiBorder,
+                    TriagePalette.UiTextPrimary,
                     0f,
-                    40f,
-                    () => FocusHospitalMapOnDepartment(dept, isPrimary && result.isEmergency),
+                    42f,
+                    () =>
+                    {
+                        FocusHospitalMapOnDepartment(dept, isEmerg);
+                        UpdateModalDeptSwitchVisuals(btnIdx);
+                    },
                     flexW: 1f,
                     usePill: false,
                     fontSize: 14,
                     bold: isPrimary,
                     alignLeft: true);
+                _modalDeptSwitchBtns.Add(btnRef);
+                _modalDeptSwitchIsEmergency.Add(isEmerg);
             }
 
             _triageModalOverlay.SetActive(true);
@@ -1789,7 +1801,44 @@ namespace SmartTriage.UI
             _hospitalMap.SetMapRenderingActive(true);
 
             FocusHospitalMapOnDepartment(result.primaryDepartment, result.isEmergency);
+            UpdateModalDeptSwitchVisuals(0);
             RebuildParentLayouts(_modalDeptSwitchRoot);
+        }
+
+        private void UpdateModalDeptSwitchVisuals(int selectedIndex)
+        {
+            for (int i = 0; i < _modalDeptSwitchBtns.Count; i++)
+            {
+                bool active = i == selectedIndex;
+                bool isEmerg = i < _modalDeptSwitchIsEmergency.Count && _modalDeptSwitchIsEmergency[i];
+                var b = _modalDeptSwitchBtns[i];
+                if (b == null) continue;
+
+                if (active)
+                {
+                    if (b.Background != null)
+                        b.Background.color = isEmerg ? TriagePalette.UrgencyEmergencySoft : TriagePalette.UiAccentTealSoft;
+                    if (b.Border != null)
+                        b.Border.color = isEmerg ? TriagePalette.UrgencyEmergency : TriagePalette.UiAccentTeal;
+                    if (b.Label != null)
+                    {
+                        b.Label.color = isEmerg ? TriagePalette.UrgencyEmergency : TriagePalette.UiAccentTealHover;
+                        b.Label.fontStyle = FontStyles.Bold;
+                    }
+                }
+                else
+                {
+                    if (b.Background != null)
+                        b.Background.color = TriagePalette.UiSurface;
+                    if (b.Border != null)
+                        b.Border.color = TriagePalette.UiBorder;
+                    if (b.Label != null)
+                    {
+                        b.Label.color = TriagePalette.UiTextPrimary;
+                        b.Label.fontStyle = FontStyles.Normal;
+                    }
+                }
+            }
         }
 
         public void CloseTriageResultModal()
