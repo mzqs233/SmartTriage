@@ -52,8 +52,13 @@ namespace SmartTriage.Hospital
 
         private Transform _beaconRoot;
         private Transform _beaconSpinPart;
-        private LineRenderer _routeLine;
-        private readonly List<Transform> _routeChevrons = new List<Transform>();
+        private Transform _routeDashContainer;
+        private readonly List<Transform> _routeDashes = new List<Transform>();
+        private static readonly Color TargetOrangeColor = TriagePalette.FromHex("#F97316");
+        private static readonly Color TargetOrangeFloorColor = TriagePalette.FromHex("#FB923C");
+        private static readonly Color TargetOrangeDeepColor = TriagePalette.FromHex("#EA580C");
+        private static readonly Color RouteGoldColor = TriagePalette.FromHex("#D99600");
+        private static readonly Color RouteGoldGlowColor = TriagePalette.FromHex("#C47F00");
 
         // Architectural Materials
         private Material _plazaMat;
@@ -122,7 +127,6 @@ namespace SmartTriage.Hospital
         private void CreateMaterials()
         {
             var lit = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
-            var unlit = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Sprites/Default");
 
             // Site & Landscape
             _plazaMat = MakeLitMat(lit, TriagePalette.FromHex("#CBD8D8"), 0.25f, 0.02f, false);
@@ -140,18 +144,18 @@ namespace SmartTriage.Hospital
 
             // Interior Rooms & Furniture
             _interiorWallMat = MakeLitMat(lit, TriagePalette.FromHex("#B5C9D1"), 0.32f, 0.02f, false);
-            _interiorWallHighlightMat = MakeLitMat(lit, TriagePalette.UiAccentTeal, 0.50f, 0.06f, false);
+            _interiorWallHighlightMat = MakeLitMat(lit, TargetOrangeColor, 0.50f, 0.06f, false);
             _interiorWallHighlightMat.EnableKeyword("_EMISSION");
-            _interiorWallHighlightMat.SetColor(EmissionColorId, TriagePalette.UiAccentTeal * 0.28f);
+            _interiorWallHighlightMat.SetColor(EmissionColorId, TargetOrangeColor * 0.32f);
 
             _roomFloorMat = MakeLitMat(lit, TriagePalette.FromHex("#F4F7F6"), 0.35f, 0.02f, false);
-            _roomFloorHighlightMat = MakeLitMat(lit, TriagePalette.FromHex("#14B8A6"), 0.55f, 0.05f, false);
+            _roomFloorHighlightMat = MakeLitMat(lit, TargetOrangeFloorColor, 0.55f, 0.05f, false);
             _roomFloorHighlightMat.EnableKeyword("_EMISSION");
-            _roomFloorHighlightMat.SetColor(EmissionColorId, TriagePalette.UiAccentTeal * 0.45f);
+            _roomFloorHighlightMat.SetColor(EmissionColorId, TargetOrangeColor * 0.48f);
 
-            _highlightOverlayMat = MakeLitMat(lit, TriagePalette.FromHex("#0D9488", 0.22f), 0.7f, 0.05f, true);
+            _highlightOverlayMat = MakeLitMat(lit, new Color(TargetOrangeColor.r, TargetOrangeColor.g, TargetOrangeColor.b, 0.24f), 0.7f, 0.05f, true);
             _highlightOverlayMat.EnableKeyword("_EMISSION");
-            _highlightOverlayMat.SetColor(EmissionColorId, TriagePalette.UiAccentTeal * 0.45f);
+            _highlightOverlayMat.SetColor(EmissionColorId, TargetOrangeColor * 0.45f);
 
             _woodDeskMat = MakeLitMat(lit, TriagePalette.FromHex("#C59F76"), 0.42f, 0.02f, false);
             _bedWhiteMat = MakeLitMat(lit, TriagePalette.FromHex("#F9FBFB"), 0.35f, 0.02f, false);
@@ -168,12 +172,14 @@ namespace SmartTriage.Hospital
 
             _roofPadMat = MakeLitMat(lit, TriagePalette.FromHex("#516875"), 0.30f, 0.05f, false);
 
-            _beaconMat = MakeLitMat(lit, TriagePalette.UiAccentTeal, 0.85f, 0.08f, false);
+            _beaconMat = MakeLitMat(lit, TargetOrangeColor, 0.75f, 0.08f, false);
             _beaconMat.EnableKeyword("_EMISSION");
-            _beaconMat.SetColor(EmissionColorId, TriagePalette.UiAccentTeal * 0.75f);
+            _beaconMat.SetColor(EmissionColorId, TargetOrangeColor * 0.45f);
 
-            _routeMat = new Material(unlit);
-            _routeMat.color = TriagePalette.UiAccentSky;
+            // Rich metallic gold material for high-contrast 3D dashed wayfinding path
+            _routeMat = MakeLitMat(lit, RouteGoldColor, 0.78f, 0.45f, false);
+            _routeMat.EnableKeyword("_EMISSION");
+            _routeMat.SetColor(EmissionColorId, RouteGoldGlowColor * 0.42f);
         }
 
         private static Material MakeLitMat(Shader shader, Color col, float smoothness, float metallic, bool transparent)
@@ -519,15 +525,9 @@ namespace SmartTriage.Hospital
             Destroy(pillar.GetComponent<Collider>());
             pillar.GetComponent<MeshRenderer>().sharedMaterial = _beaconMat;
 
-            var routeGo = new GameObject("NavigationRouteLine");
+            var routeGo = new GameObject("NavigationRouteDashes");
             routeGo.transform.SetParent(_mapRoot, false);
-            _routeLine = routeGo.AddComponent<LineRenderer>();
-            _routeLine.useWorldSpace = false;
-            _routeLine.startWidth = 0.24f;
-            _routeLine.endWidth = 0.24f;
-            _routeLine.numCornerVertices = 5;
-            _routeLine.numCapVertices = 5;
-            _routeLine.sharedMaterial = _routeMat;
+            _routeDashContainer = routeGo.transform;
         }
 
         private void SetupMapCameraAndLights()
@@ -623,18 +623,19 @@ namespace SmartTriage.Hospital
 
         private void UpdateRoomHighlights()
         {
-            Color hiColor = _isEmergencyHighlight ? TriagePalette.UrgencyEmergency : TriagePalette.UiAccentTeal;
-            Color hiSoft = _isEmergencyHighlight ? TriagePalette.FromHex("#EF4444") : TriagePalette.FromHex("#14B8A6");
+            Color hiWall = _isEmergencyHighlight ? TargetOrangeDeepColor : TargetOrangeColor;
+            Color hiFloor = _isEmergencyHighlight ? TargetOrangeColor : TargetOrangeFloorColor;
 
-            _roomFloorHighlightMat.SetColor(BaseColorId, hiSoft);
-            _roomFloorHighlightMat.SetColor(EmissionColorId, hiColor * 0.38f);
-            _interiorWallHighlightMat.SetColor(BaseColorId, hiColor);
-            _interiorWallHighlightMat.SetColor(EmissionColorId, hiColor * 0.28f);
-            _highlightOverlayMat.SetColor(BaseColorId, new Color(hiColor.r, hiColor.g, hiColor.b, 0.18f));
-            _highlightOverlayMat.SetColor(EmissionColorId, hiColor * 0.35f);
-            _beaconMat.SetColor(BaseColorId, hiColor);
-            _beaconMat.SetColor(EmissionColorId, hiColor * 0.85f);
-            _routeMat.color = _isEmergencyHighlight ? TriagePalette.UrgencyEmergency : TriagePalette.UiAccentSky;
+            _roomFloorHighlightMat.SetColor(BaseColorId, hiFloor);
+            _roomFloorHighlightMat.SetColor(EmissionColorId, hiWall * 0.42f);
+            _interiorWallHighlightMat.SetColor(BaseColorId, hiWall);
+            _interiorWallHighlightMat.SetColor(EmissionColorId, hiWall * 0.34f);
+            _highlightOverlayMat.SetColor(BaseColorId, new Color(hiWall.r, hiWall.g, hiWall.b, 0.24f));
+            _highlightOverlayMat.SetColor(EmissionColorId, hiWall * 0.45f);
+            _beaconMat.SetColor(BaseColorId, hiWall);
+            _beaconMat.SetColor(EmissionColorId, hiWall * 0.45f);
+            _routeMat.SetColor(BaseColorId, RouteGoldColor);
+            _routeMat.SetColor(EmissionColorId, RouteGoldGlowColor * 0.42f);
 
             foreach (var kv in _roomVisuals)
             {
@@ -747,8 +748,8 @@ namespace SmartTriage.Hospital
                     if (_beaconSpinPart != null)
                         _beaconSpinPart.Rotate(0f, 80f * Time.deltaTime, 0f, Space.World);
 
-                    Color baseHi = _isEmergencyHighlight ? TriagePalette.UrgencyEmergency : TriagePalette.UiAccentTeal;
-                    float pulse = 0.24f + 0.22f * Mathf.Sin(Time.time * 4.5f);
+                    Color baseHi = _isEmergencyHighlight ? TargetOrangeDeepColor : TargetOrangeColor;
+                    float pulse = 0.28f + 0.24f * Mathf.Sin(Time.time * (_isEmergencyHighlight ? 6.0f : 4.5f));
                     _roomFloorHighlightMat.SetColor(EmissionColorId, baseHi * pulse);
                 }
                 UpdateNavigationRouteLine();
@@ -757,13 +758,13 @@ namespace SmartTriage.Hospital
 
         private void UpdateNavigationRouteLine()
         {
-            if (_routeLine == null || ActiveRoom == null) return;
+            if (_routeDashContainer == null || ActiveRoom == null) return;
             bool showRoute = _floorRoots[ActiveRoom.floor - 1].gameObject.activeSelf && ViewMode != HospitalMapViewMode.SingleFloorOnly;
-            _routeLine.enabled = showRoute;
+            _routeDashContainer.gameObject.SetActive(showRoute);
             if (!showRoute) return;
 
-            float y1F = _floorRoots[0].localPosition.y + 0.24f;
-            float yTarget = _floorRoots[ActiveRoom.floor - 1].localPosition.y + 0.24f;
+            float y1F = _floorRoots[0].localPosition.y + 0.25f;
+            float yTarget = _floorRoots[ActiveRoom.floor - 1].localPosition.y + 0.25f;
             Vector2 rxz = ActiveRoom.localPosXZ;
             float doorZ = rxz.y > 0f ? 1.15f : -1.15f;
 
@@ -782,10 +783,70 @@ namespace SmartTriage.Hospital
 
             pts.Add(new Vector3(rxz.x, yTarget, 0f));
             pts.Add(new Vector3(rxz.x, yTarget, doorZ));
-            pts.Add(new Vector3(rxz.x, yTarget + 0.12f, rxz.y));
+            pts.Add(new Vector3(rxz.x, yTarget + 0.08f, rxz.y));
 
-            _routeLine.positionCount = pts.Count;
-            _routeLine.SetPositions(pts.ToArray());
+            const float dashLen = 0.58f;
+            const float gapLen = 0.34f;
+            const float pitch = dashLen + gapLen;
+            const float dashWidth = 0.28f;
+            const float dashHeight = 0.12f;
+
+            float phase = (Time.time * 0.72f) % pitch;
+            float cumulativeDist = 0f;
+            int usedCount = 0;
+
+            for (int i = 0; i < pts.Count - 1; i++)
+            {
+                Vector3 a = pts[i];
+                Vector3 b = pts[i + 1];
+                Vector3 delta = b - a;
+                float segLen = delta.magnitude;
+                if (segLen < 0.02f) continue;
+
+                Vector3 dir = delta / segLen;
+                Quaternion rot = Mathf.Abs(dir.y) > 0.95f
+                    ? Quaternion.LookRotation(dir, Vector3.forward)
+                    : Quaternion.LookRotation(dir, Vector3.up);
+
+                float segStart = cumulativeDist;
+                float segEnd = cumulativeDist + segLen;
+                float firstDash = Mathf.Floor((segStart - phase) / pitch) * pitch + phase;
+
+                for (float d = firstDash; d < segEnd; d += pitch)
+                {
+                    float s0 = Mathf.Max(segStart, d);
+                    float s1 = Mathf.Min(segEnd, d + dashLen);
+                    float pieceLen = s1 - s0;
+                    if (pieceLen < 0.10f) continue;
+
+                    float midT = ((s0 + s1) * 0.5f - segStart) / segLen;
+                    Vector3 pos = Vector3.Lerp(a, b, midT);
+
+                    Transform dash = GetOrCreateRouteDash(usedCount++);
+                    dash.gameObject.SetActive(true);
+                    dash.localPosition = pos;
+                    dash.localRotation = rot;
+                    dash.localScale = new Vector3(dashWidth, dashHeight, pieceLen);
+                }
+
+                cumulativeDist = segEnd;
+            }
+
+            for (int i = usedCount; i < _routeDashes.Count; i++)
+            {
+                if (_routeDashes[i].gameObject.activeSelf)
+                    _routeDashes[i].gameObject.SetActive(false);
+            }
+        }
+
+        private Transform GetOrCreateRouteDash(int index)
+        {
+            while (_routeDashes.Count <= index)
+            {
+                var go = CreateBox($"RouteDash_{_routeDashes.Count}", _routeDashContainer, Vector3.zero, Vector3.one, _routeMat, false);
+                _routeDashes.Add(go.transform);
+            }
+            return _routeDashes[index];
         }
 
         private void ApplyMapCameraTransform()

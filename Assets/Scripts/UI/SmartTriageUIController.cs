@@ -1703,7 +1703,7 @@ namespace SmartTriage.UI
             StretchFull(elevTxt.GetComponent<RectTransform>());
 
             // Floating 3D-tracked Target Room Callout Tag (on top of all room tags!)
-            var pinGo = CreateRoundedCard("ModalRoomPinBadge", vpFrame.transform, TriagePalette.UiAccentTeal, Color.white, usePill: true, withShadow: false);
+            var pinGo = CreateRoundedCard("ModalRoomPinBadge", vpFrame.transform, TriagePalette.FromHex("#F97316"), Color.white, usePill: true, withShadow: false);
             _modalRoomPinRt = pinGo.GetComponent<RectTransform>();
             _modalRoomPinRt.anchorMin = new Vector2(0.5f, 0.5f);
             _modalRoomPinRt.anchorMax = new Vector2(0.5f, 0.5f);
@@ -1727,7 +1727,7 @@ namespace SmartTriage.UI
             legRt.sizeDelta = new Vector2(-24f, 32f);
 
             var legTxt = CreateText("MapLegendText", legendBar.transform,
-                "高亮闪烁房间：推荐就诊诊室   |   蓝色连线：1F入口 -> 中央电梯 -> 目标诊室   |   拖拽画面可旋转3D楼层 · 滚轮缩放",
+                "橘色高亮房间：目标就诊诊室   |   金色虚线：1F入口 -> 中央电梯 -> 目标诊室   |   拖拽画面可旋转3D楼层 · 滚轮缩放",
                 13, FontStyles.Normal, TriagePalette.UiTextSecondary);
             legTxt.alignment = TextAlignmentOptions.MidlineLeft;
             StretchFull(legTxt.GetComponent<RectTransform>());
@@ -1859,7 +1859,7 @@ namespace SmartTriage.UI
             _modalZoneDeptText.text = $"门诊楼 {_modalActiveRoom.wingZone} · {_modalActiveRoom.departmentName}";
             _modalRouteHintText.text = $"院内路线：{_modalActiveRoom.routeHint}";
 
-            _modalRoomPinBg.color = isEmergency ? TriagePalette.UrgencyEmergency : TriagePalette.UiAccentTeal;
+            _modalRoomPinBg.color = isEmergency ? TriagePalette.FromHex("#EA580C") : TriagePalette.FromHex("#F97316");
             _modalRoomPinText.text = $"{_modalActiveRoom.floor}楼 {_modalActiveRoom.roomNumber} · {_modalActiveRoom.departmentName}";
         }
 
