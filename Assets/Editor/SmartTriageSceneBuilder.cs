@@ -12,6 +12,7 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem.UI;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 
 namespace SmartTriage.EditorTools
 {
@@ -35,39 +36,87 @@ namespace SmartTriage.EditorTools
 
             var skinFresnel = Shader.Find("SmartTriage/MedicalSkinFresnel") ?? urpLit;
 
-            var opaqueMat = CreateOrUpdateMaterial("Assets/Materials/AnatomyOpaque.mat", urpLit, false, 0.48f, 0.03f);
-            var skinMat = CreateOrUpdateMaterial("Assets/Materials/AnatomySkinTransparent.mat", skinFresnel, true, 0.72f, 0.05f);
+            var opaqueMat = CreateOrUpdateMaterial("Assets/Materials/AnatomyOpaque.mat", urpLit, false, 0.44f, 0.02f);
+            var skinMat = CreateOrUpdateMaterial("Assets/Materials/AnatomySkinTransparent.mat", skinFresnel, true, 0.68f, 0.02f);
             if (skinFresnel.name == "SmartTriage/MedicalSkinFresnel")
             {
                 skinMat.SetColor("_BaseColor", TriagePalette.SkinShell);
-                skinMat.SetColor("_RimColor", TriagePalette.FromHex("#7DD3FC"));
-                skinMat.SetFloat("_RimPower", 2.3f);
-                skinMat.SetFloat("_RimStrength", 1.15f);
+                skinMat.SetColor("_RimColor", TriagePalette.SkinRimTint);
+                skinMat.SetFloat("_RimPower", 2.0f);
+                skinMat.SetFloat("_RimStrength", 0.88f);
                 EditorUtility.SetDirty(skinMat);
             }
-            var pedestalMat = CreateOrUpdateMaterial("Assets/Materials/ClinicalPedestal.mat", urpLit, false, 0.65f, 0.35f);
+            var pedestalMat = CreateOrUpdateMaterial("Assets/Materials/ClinicalPedestal.mat", urpLit, false, 0.35f, 0.02f);
             pedestalMat.SetColor("_BaseColor", TriagePalette.PedestalBase);
+            pedestalMat.DisableKeyword("_EMISSION");
+            pedestalMat.SetColor("_EmissionColor", Color.black);
 
-            var ringMat = CreateOrUpdateMaterial("Assets/Materials/ClinicalPedestalRing.mat", urpLit, false, 0.85f, 0.1f);
+            var ringMat = CreateOrUpdateMaterial("Assets/Materials/ClinicalPedestalRing.mat", urpLit, false, 0.42f, 0.02f);
             ringMat.SetColor("_BaseColor", TriagePalette.PedestalRing);
-            ringMat.EnableKeyword("_EMISSION");
-            ringMat.SetColor("_EmissionColor", TriagePalette.PedestalRing * 1.6f);
+            ringMat.DisableKeyword("_EMISSION");
+            ringMat.SetColor("_EmissionColor", Color.black);
 
-            // 2. Build Clinical Holographic Pedestal
+            // 1b. Configure Bright Calm Clinical Studio Lighting & Camera Backdrop
+            RenderSettings.ambientMode = AmbientMode.Trilight;
+            RenderSettings.ambientSkyColor = TriagePalette.FromHex("#F4FAF9");
+            RenderSettings.ambientEquatorColor = TriagePalette.FromHex("#E6F0EE");
+            RenderSettings.ambientGroundColor = TriagePalette.FromHex("#D6E4E2");
+            RenderSettings.ambientIntensity = 1.05f;
+
+            var keyLightGo = GameObject.Find("KeyLight");
+            if (keyLightGo != null && keyLightGo.TryGetComponent<Light>(out var keyLight))
+            {
+                keyLight.color = TriagePalette.FromHex("#FFFDF9");
+                keyLight.intensity = 1.15f;
+            }
+            var rimLightGo = GameObject.Find("RimFillLight");
+            if (rimLightGo != null && rimLightGo.TryGetComponent<Light>(out var rimLight))
+            {
+                rimLight.color = TriagePalette.FromHex("#DDF2EF");
+                rimLight.intensity = 0.72f;
+            }
+
+            // Tune Global Volume post-processing for bright, true-to-color clinical studio rendering
+            var globalVolGo = GameObject.Find("Global Volume");
+            if (globalVolGo != null && globalVolGo.TryGetComponent<Volume>(out var volume) && volume.sharedProfile != null)
+            {
+                if (volume.sharedProfile.TryGet<Tonemapping>(out var tone))
+                {
+                    tone.active = false;
+                }
+                if (volume.sharedProfile.TryGet<Vignette>(out var vig))
+                {
+                    vig.active = false;
+                }
+                if (volume.sharedProfile.TryGet<Bloom>(out var bloom))
+                {
+                    bloom.active = false;
+                }
+                if (volume.sharedProfile.TryGet<ColorAdjustments>(out var ca))
+                {
+                    ca.active = true;
+                    ca.postExposure.Override(0f);
+                    ca.contrast.Override(2f);
+                    ca.saturation.Override(3f);
+                }
+                EditorUtility.SetDirty(volume.sharedProfile);
+            }
+
+            // 2. Build Matte Ceramic Clinical Pedestal (soft hospital studio aesthetic, no neon glow)
             var pedestal = new GameObject("ClinicalPedestal");
             var baseCyl = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             baseCyl.name = "BaseDisc";
             baseCyl.transform.SetParent(pedestal.transform, false);
-            baseCyl.transform.localPosition = new Vector3(0f, -0.025f, 0f);
-            baseCyl.transform.localScale = new Vector3(0.86f, 0.025f, 0.86f);
+            baseCyl.transform.localPosition = new Vector3(0f, -0.024f, 0f);
+            baseCyl.transform.localScale = new Vector3(0.84f, 0.024f, 0.84f);
             baseCyl.GetComponent<MeshRenderer>().sharedMaterial = pedestalMat;
             Object.DestroyImmediate(baseCyl.GetComponent<Collider>());
 
             var ringDisc = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             ringDisc.name = "GlowRing";
             ringDisc.transform.SetParent(pedestal.transform, false);
-            ringDisc.transform.localPosition = new Vector3(0f, -0.002f, 0f);
-            ringDisc.transform.localScale = new Vector3(0.76f, 0.003f, 0.76f);
+            ringDisc.transform.localPosition = new Vector3(0f, -0.001f, 0f);
+            ringDisc.transform.localScale = new Vector3(0.74f, 0.002f, 0.74f);
             ringDisc.GetComponent<MeshRenderer>().sharedMaterial = ringMat;
             Object.DestroyImmediate(ringDisc.GetComponent<Collider>());
 
@@ -110,11 +159,15 @@ namespace SmartTriage.EditorTools
             }
             bodyCtrl.RegisterParts(rigGo.transform, builtParts);
 
-            // 4. Camera Controller
+            // 4. Camera Controller & Bright Clinical Studio Backdrop
             var cam = Camera.main;
             if (cam != null)
             {
-                var camCtrl = cam.GetComponent<TriageCameraController>() ?? cam.gameObject.AddComponent<TriageCameraController>();
+                cam.clearFlags = CameraClearFlags.SolidColor;
+                cam.backgroundColor = TriagePalette.VoidNavy; // Bright clinical mint-white (#EEF5F4)
+                var camCtrl = cam.GetComponent<TriageCameraController>();
+                if (camCtrl == null)
+                    camCtrl = cam.gameObject.AddComponent<TriageCameraController>();
                 camCtrl.SetBodyController(bodyCtrl);
             }
 

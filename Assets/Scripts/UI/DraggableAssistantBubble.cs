@@ -5,8 +5,8 @@ using UnityEngine.EventSystems;
 namespace SmartTriage.UI
 {
     /// <summary>
-    /// Draggable circular floating AI button that distinguishes drag from click,
-    /// clamps within screen safe bounds, and smartly anchors the expanded chat panel beside it.
+    /// Touch-friendly draggable floating AI capsule button that cleanly distinguishes finger taps
+    /// from intentional drags, clamps within screen safe bounds, and anchors the expanded chat panel beside it.
     /// </summary>
     [RequireComponent(typeof(RectTransform))]
     public class DraggableAssistantBubble : MonoBehaviour,
@@ -18,6 +18,7 @@ namespace SmartTriage.UI
         [SerializeField] private RectTransform canvasRect;
         [SerializeField] private RectTransform pulseRing;
         [SerializeField] private float safeMargin = 20f;
+        [SerializeField] private float touchDragDeadzonePx = 18f;
 
         private RectTransform _selfRect;
         private Canvas _rootCanvas;
@@ -49,7 +50,7 @@ namespace SmartTriage.UI
         {
             if (pulseRing != null && !_isExpanded)
             {
-                float s = 1f + 0.08f * Mathf.Sin(Time.time * 2.6f);
+                float s = 1f + 0.06f * Mathf.Sin(Time.time * 2.4f);
                 pulseRing.localScale = new Vector3(s, s, 1f);
             }
             else if (pulseRing != null)
@@ -87,7 +88,7 @@ namespace SmartTriage.UI
 
         public void OnDrag(PointerEventData eventData)
         {
-            if (Vector2.Distance(_pointerDownScreenPos, eventData.position) > 6f)
+            if (Vector2.Distance(_pointerDownScreenPos, eventData.position) > touchDragDeadzonePx)
                 _isDragging = true;
 
             if (!_isDragging || canvasRect == null) return;
@@ -106,7 +107,7 @@ namespace SmartTriage.UI
 
         public void OnEndDrag(PointerEventData eventData)
         {
-            // Keep _isDragging for OnPointerClick suppression on the same frame
+            // Preserve _isDragging so OnPointerClick on the same pointer release is suppressed
         }
 
         public void OnPointerClick(PointerEventData eventData)
@@ -123,21 +124,25 @@ namespace SmartTriage.UI
         {
             if (chatDrawer == null || canvasRect == null || _selfRect == null) return;
 
-            Vector2 canvasSize = canvasRect.rect.size;
             Vector2 bubblePos = _selfRect.anchoredPosition;
             Vector2 bubbleSize = _selfRect.rect.size;
             Vector2 drawerSize = chatDrawer.rect.size;
 
             float gap = 14f;
-            // Place left of bubble if bubble is on right half, else right of bubble
             float targetX = bubblePos.x >= 0f
                 ? bubblePos.x - bubbleSize.x * 0.5f - drawerSize.x * 0.5f - gap
                 : bubblePos.x + bubbleSize.x * 0.5f + drawerSize.x * 0.5f + gap;
 
-            // Align bottom/top smartly depending on vertical position
+            // If drawer would overlap the right triage panel, anchor above the capsule neatly
             float targetY = bubblePos.y <= 0f
-                ? bubblePos.y + drawerSize.y * 0.5f - bubbleSize.y * 0.5f
-                : bubblePos.y - drawerSize.y * 0.5f + bubbleSize.y * 0.5f;
+                ? bubblePos.y + drawerSize.y * 0.5f + bubbleSize.y * 0.5f + gap
+                : bubblePos.y - drawerSize.y * 0.5f - bubbleSize.y * 0.5f - gap;
+
+            // Prefer placing directly above the capsule when it sits near the bottom of the 3D viewport
+            if (bubblePos.y < -canvasRect.rect.size.y * 0.22f)
+            {
+                targetX = bubblePos.x - drawerSize.x * 0.5f + bubbleSize.x * 0.5f;
+            }
 
             Vector2 clamped = ClampToCanvas(new Vector2(targetX, targetY), drawerSize);
             chatDrawer.anchoredPosition = clamped;
@@ -149,9 +154,11 @@ namespace SmartTriage.UI
             Vector2 cSize = canvasRect.rect.size;
             float maxX = Mathf.Max(0f, cSize.x * 0.5f - elemSize.x * 0.5f - safeMargin);
             float maxY = Mathf.Max(0f, cSize.y * 0.5f - elemSize.y * 0.5f - safeMargin);
+            // Keep below the 76px top bar
+            float topLimit = cSize.y * 0.5f - elemSize.y * 0.5f - 88f;
             return new Vector2(
                 Mathf.Clamp(anchoredCenterPos.x, -maxX, maxX),
-                Mathf.Clamp(anchoredCenterPos.y, -maxY, maxY)
+                Mathf.Clamp(anchoredCenterPos.y, -maxY, Mathf.Min(maxY, topLimit))
             );
         }
     }

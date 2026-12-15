@@ -1,35 +1,54 @@
+using System.Collections.Generic;
 using SmartTriage.Anatomy;
 using SmartTriage.Data;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.Controls;
 
 namespace SmartTriage.Cam
 {
     /// <summary>
-    /// Smooth orbital camera + raycast selector using Unity Input System.
-    /// Respects UI pointer capture so dragging UI never rotates the 3D body.
+    /// Smooth orbital camera + raycast selector supporting both multi-touch (kiosk/tablet)
+    /// and desktop mouse input via Unity Input System.
+    /// - 1-finger drag / mouse drag: orbit 3D model
+    /// - 2-finger pinch / scroll wheel: smooth zoom
+    /// - Tap / click: select anatomical part (with fingertip SphereCast forgiveness on touch)
+    /// - Respects UI raycasts per finger so scrolling or tapping UI never rotates the 3D body.
     /// </summary>
     public class TriageCameraController : MonoBehaviour
     {
         [SerializeField] private AnatomyBodyController bodyController;
         [SerializeField] private LayerMask anatomyLayerMask = ~0;
 
-        private Vector3 _overviewPivot = new Vector3(-0.36f, 0.88f, 0f);
-        private float _overviewDistance = 3.10f;
-        private float _yaw = 14f;
-        private float _pitch = 10f;
-        private float _distance = 3.10f;
-        private Vector3 _pivot = new Vector3(-0.36f, 0.88f, 0f);
+        private Vector3 _overviewPivot = new Vector3(-0.35f, 0.85f, 0f);
+        private float _overviewDistance = 3.34f;
+        private float _yaw = 10f;
+        private float _pitch = 7f;
+        private float _distance = 3.34f;
+        private Vector3 _pivot = new Vector3(-0.35f, 0.85f, 0f);
 
-        private float _targetYaw = 14f;
-        private float _targetPitch = 10f;
-        private float _targetDistance = 3.10f;
-        private Vector3 _targetPivot = new Vector3(-0.36f, 0.88f, 0f);
+        private float _targetYaw = 10f;
+        private float _targetPitch = 7f;
+        private float _targetDistance = 3.34f;
+        private Vector3 _targetPivot = new Vector3(-0.35f, 0.85f, 0f);
 
+        // Mouse state
         private bool _pointerDownOn3D;
-        private Vector2 _pointerDownPos;
         private float _totalDragPixels;
+
+        // Multi-touch state
+        private readonly HashSet<int> _uiOwnedTouchIds = new HashSet<int>();
+        private int _orbitTouchId = -1;
+        private Vector2 _orbitLastPos;
+        private float _touchTotalDragPx;
+        private float _touchDownTime;
+        private bool _wasPinching;
+        private float _prevPinchDist;
+        private float _lastTouchActiveTime = -10f;
+
+        private readonly List<RaycastResult> _uiRaycastResults = new List<RaycastResult>(8);
+        private readonly List<TouchControl> _activeWorldTouches = new List<TouchControl>(4);
 
         public void SetBodyController(AnatomyBodyController controller)
         {
@@ -45,17 +64,162 @@ namespace SmartTriage.Cam
 
         private void Update()
         {
-            HandlePointerInput();
+            bool handledTouch = HandleTouchInput();
+            if (!handledTouch && Time.unscaledTime - _lastTouchActiveTime > 0.25f)
+            {
+                HandleMouseInput();
+            }
             SmoothUpdateCamera();
         }
 
-        private void HandlePointerInput()
+        private bool HandleTouchInput()
+        {
+            var touchscreen = Touchscreen.current;
+            if (touchscreen == null) return false;
+
+            _activeWorldTouches.Clear();
+            bool anyTouchPresent = false;
+            TouchControl endedOrbitTouch = null;
+
+            var touches = touchscreen.touches;
+            for (int i = 0; i < touches.Count; i++)
+            {
+                var t = touches[i];
+                var phase = t.phase.ReadValue();
+                if (phase == UnityEngine.InputSystem.TouchPhase.None)
+                    continue;
+
+                anyTouchPresent = true;
+                int id = t.touchId.ReadValue();
+                Vector2 pos = t.position.ReadValue();
+
+                if (phase == UnityEngine.InputSystem.TouchPhase.Began)
+                {
+                    if (IsScreenPosOverUI(pos))
+                    {
+                        _uiOwnedTouchIds.Add(id);
+                    }
+                    else
+                    {
+                        _uiOwnedTouchIds.Remove(id);
+                    }
+                }
+
+                bool isUiTouch = _uiOwnedTouchIds.Contains(id);
+
+                if (phase == UnityEngine.InputSystem.TouchPhase.Ended ||
+                    phase == UnityEngine.InputSystem.TouchPhase.Canceled)
+                {
+                    if (!isUiTouch && id == _orbitTouchId && phase == UnityEngine.InputSystem.TouchPhase.Ended)
+                    {
+                        endedOrbitTouch = t;
+                    }
+                    _uiOwnedTouchIds.Remove(id);
+                    continue;
+                }
+
+                if (!isUiTouch)
+                {
+                    _activeWorldTouches.Add(t);
+                }
+            }
+
+            if (anyTouchPresent)
+                _lastTouchActiveTime = Time.unscaledTime;
+
+            // Handle single-finger tap release
+            if (endedOrbitTouch != null)
+            {
+                Vector2 endPos = endedOrbitTouch.position.ReadValue();
+                bool isTap = !_wasPinching
+                    && _touchTotalDragPx < 22f
+                    && (Time.unscaledTime - _touchDownTime) < 0.48f
+                    && !IsScreenPosOverUI(endPos);
+
+                _orbitTouchId = -1;
+                if (isTap)
+                {
+                    TrySelectAtScreenPos(endPos, isTouch: true);
+                }
+            }
+
+            // Two-finger pinch zoom
+            if (_activeWorldTouches.Count >= 2)
+            {
+                Vector2 p0 = _activeWorldTouches[0].position.ReadValue();
+                Vector2 p1 = _activeWorldTouches[1].position.ReadValue();
+                float dist = Vector2.Distance(p0, p1);
+
+                if (!_wasPinching)
+                {
+                    _wasPinching = true;
+                    _prevPinchDist = dist;
+                    _orbitTouchId = -1;
+                }
+                else
+                {
+                    float pinchDelta = dist - _prevPinchDist;
+                    _prevPinchDist = dist;
+                    if (Mathf.Abs(pinchDelta) > 0.25f)
+                    {
+                        _targetDistance = Mathf.Clamp(_targetDistance - pinchDelta * 0.0042f, 0.45f, 3.65f);
+                    }
+                }
+
+                if (bodyController != null)
+                    bodyController.SetHoveredPart(null);
+                return true;
+            }
+
+            // Single-finger drag orbit
+            if (_activeWorldTouches.Count == 1)
+            {
+                var t = _activeWorldTouches[0];
+                int id = t.touchId.ReadValue();
+                Vector2 pos = t.position.ReadValue();
+
+                if (_wasPinching)
+                {
+                    // Wait until all fingers lift after a pinch before starting a fresh tap/orbit
+                    _orbitTouchId = -1;
+                    return true;
+                }
+
+                if (_orbitTouchId != id)
+                {
+                    _orbitTouchId = id;
+                    _orbitLastPos = pos;
+                    _touchTotalDragPx = 0f;
+                    _touchDownTime = Time.unscaledTime;
+                }
+                else
+                {
+                    Vector2 delta = pos - _orbitLastPos;
+                    _orbitLastPos = pos;
+                    _touchTotalDragPx += delta.magnitude;
+                    _targetYaw += delta.x * 0.28f;
+                    _targetPitch = Mathf.Clamp(_targetPitch - delta.y * 0.24f, -35f, 65f);
+                }
+                return true;
+            }
+
+            // All world touches lifted
+            if (_activeWorldTouches.Count == 0)
+            {
+                _wasPinching = false;
+                _orbitTouchId = -1;
+            }
+
+            return anyTouchPresent;
+        }
+
+        private void HandleMouseInput()
         {
             var mouse = Mouse.current;
             if (mouse == null) return;
 
             Vector2 pointerPos = mouse.position.ReadValue();
-            bool overUI = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
+            bool overUI = IsScreenPosOverUI(pointerPos);
 
             // Zoom with scroll wheel (only when not hovering over UI scroll views)
             if (!overUI)
@@ -64,7 +228,7 @@ namespace SmartTriage.Cam
                 if (Mathf.Abs(scrollY) > 0.01f)
                 {
                     float step = Mathf.Sign(scrollY) * 0.18f;
-                    _targetDistance = Mathf.Clamp(_targetDistance - step, 0.45f, 3.6f);
+                    _targetDistance = Mathf.Clamp(_targetDistance - step, 0.45f, 3.65f);
                 }
             }
 
@@ -72,7 +236,6 @@ namespace SmartTriage.Cam
             if (mouse.leftButton.wasPressedThisFrame || mouse.rightButton.wasPressedThisFrame)
             {
                 _pointerDownOn3D = !overUI;
-                _pointerDownPos = pointerPos;
                 _totalDragPixels = 0f;
             }
 
@@ -87,10 +250,9 @@ namespace SmartTriage.Cam
             if (_pointerDownOn3D && mouse.leftButton.wasReleasedThisFrame)
             {
                 _pointerDownOn3D = false;
-                // Click without significant drag -> pick 3D anatomical part
-                if (_totalDragPixels < 8f && !overUI)
+                if (_totalDragPixels < 10f && !overUI)
                 {
-                    TrySelectAtScreenPos(pointerPos);
+                    TrySelectAtScreenPos(pointerPos, isTouch: false);
                 }
             }
             else if (mouse.rightButton.wasReleasedThisFrame)
@@ -109,18 +271,33 @@ namespace SmartTriage.Cam
             }
         }
 
-        private void TrySelectAtScreenPos(Vector2 screenPos)
+        private bool IsScreenPosOverUI(Vector2 screenPos)
+        {
+            if (EventSystem.current == null) return false;
+            var ped = new PointerEventData(EventSystem.current) { position = screenPos };
+            _uiRaycastResults.Clear();
+            EventSystem.current.RaycastAll(ped, _uiRaycastResults);
+            return _uiRaycastResults.Count > 0;
+        }
+
+        private void TrySelectAtScreenPos(Vector2 screenPos, bool isTouch)
         {
             var cam = GetComponent<Camera>();
             if (cam == null || bodyController == null) return;
 
             Ray ray = cam.ScreenPointToRay(screenPos);
             var hits = Physics.RaycastAll(ray, 15f, anatomyLayerMask);
+
+            // Fingertip forgiveness on touchscreens: if narrow bone/organ missed by exact center ray, sphere-cast slightly wider
+            if ((hits == null || hits.Length == 0) && isTouch)
+            {
+                hits = Physics.SphereCastAll(ray, 0.028f, 15f, anatomyLayerMask);
+            }
+
             if (hits == null || hits.Length == 0) return;
 
             System.Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
 
-            // If a region is already expanded, prioritize deep/skeletal hits inside that expanded region
             AnatomyPartController picked = null;
             if (bodyController.ExpandedRegion.HasValue)
             {
@@ -129,7 +306,6 @@ namespace SmartTriage.Cam
                     var ctrl = h.collider.GetComponent<AnatomyPartController>();
                     if (ctrl != null && ctrl.Info != null && ctrl.Info.regionId == bodyController.ExpandedRegion.Value)
                     {
-                        // If ray hits translucent skin first but also hits an inner organ right behind it in expanded mode, prefer the inner organ unless skin was pulled clear
                         if (ctrl.Info.layer != AnatomyLayerType.SurfaceSkin)
                         {
                             picked = ctrl;
@@ -176,18 +352,23 @@ namespace SmartTriage.Cam
             }
         }
 
+        public void AdjustZoom(float deltaDistance)
+        {
+            _targetDistance = Mathf.Clamp(_targetDistance + deltaDistance, 0.45f, 3.65f);
+        }
+
         public void FocusOnRegion(BodyRegionInfo region)
         {
             if (region == null)
             {
-                SetOverviewPreset(14f, 10f);
+                SetOverviewPreset(10f, 8f);
                 return;
             }
             _targetYaw = region.focusAngles.y;
             _targetPitch = region.focusAngles.x;
             _targetDistance = region.focusDistance * 1.55f;
             Vector3 camRight = Quaternion.Euler(0f, _targetYaw, 0f) * Vector3.left;
-            _targetPivot = region.focusPoint + camRight * 0.10f;
+            _targetPivot = region.focusPoint + camRight * 0.12f;
         }
 
         public void SetOverviewPreset(float yawDeg, float pitchDeg)
@@ -196,7 +377,7 @@ namespace SmartTriage.Cam
             _targetPitch = pitchDeg;
             _targetDistance = _overviewDistance;
             Vector3 camRight = Quaternion.Euler(0f, yawDeg, 0f) * Vector3.left;
-            _targetPivot = new Vector3(0f, 0.88f, 0f) + camRight * 0.36f;
+            _targetPivot = new Vector3(0f, 0.85f, 0f) + camRight * 0.35f;
         }
 
         private void SmoothUpdateCamera()

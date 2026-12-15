@@ -2,10 +2,10 @@ Shader "SmartTriage/MedicalSkinFresnel"
 {
     Properties
     {
-        _BaseColor ("Base Color", Color) = (0.45, 0.78, 0.92, 0.28)
-        _RimColor ("Rim Color", Color) = (0.42, 0.88, 1.0, 1.0)
-        _RimPower ("Rim Power", Range(0.5, 6.0)) = 2.4
-        _RimStrength ("Rim Strength", Range(0.0, 2.5)) = 1.15
+        _BaseColor ("Base Color", Color) = (0.50, 0.72, 0.75, 0.24)
+        _RimColor ("Rim Color", Color) = (0.23, 0.49, 0.53, 1.0)
+        _RimPower ("Rim Power", Range(0.5, 6.0)) = 2.0
+        _RimStrength ("Rim Strength", Range(0.0, 2.5)) = 0.85
         [HDR] _EmissionColor ("Emission Color", Color) = (0, 0, 0, 1)
     }
 
@@ -74,20 +74,21 @@ Shader "SmartTriage/MedicalSkinFresnel"
 
                 Light mainLight = GetMainLight();
                 float3 L = normalize(mainLight.direction);
-                float ndotl = saturate(dot(N, L) * 0.55 + 0.45);
+                float ndotl = saturate(dot(N, L) * 0.45 + 0.55);
                 float3 H = normalize(L + V);
-                float spec = pow(saturate(dot(N, H)), 36.0) * 0.45;
+                float spec = pow(saturate(dot(N, H)), 28.0) * 0.22;
 
                 float fresnel = pow(1.0 - ndotv, _RimPower);
 
-                half3 bodyCol = _BaseColor.rgb * (0.45 + 0.55 * ndotl) + mainLight.color * spec;
-                half3 rimCol = _RimColor.rgb * fresnel * _RimStrength;
-                half3 finalRGB = bodyCol + rimCol + _EmissionColor.rgb;
+                // On a bright clinical studio backdrop, blend cleanly from sheer sea-glass center
+                // to a crisp anatomical contour rim so silhouette & inner organs both read clearly.
+                half3 bodyCol = _BaseColor.rgb * (0.72 + 0.28 * ndotl) + mainLight.color * spec;
+                half rimBlend = saturate(fresnel * _RimStrength);
+                half3 finalRGB = lerp(bodyCol, _RimColor.rgb, rimBlend) + _EmissionColor.rgb * 0.7;
 
-                // Keep center very clear so internal organs read cleanly, while sculpted rims pop crisply
-                half centerAlpha = _BaseColor.a * 0.52;
-                half edgeAlpha = saturate(_BaseColor.a + fresnel * 0.68 + length(_EmissionColor.rgb) * 0.25);
-                half finalAlpha = lerp(centerAlpha, edgeAlpha, saturate(fresnel * 1.35 + 0.15));
+                half centerAlpha = _BaseColor.a * 0.42;
+                half edgeAlpha = saturate(_BaseColor.a + fresnel * 0.62 + length(_EmissionColor.rgb) * 0.22);
+                half finalAlpha = lerp(centerAlpha, edgeAlpha, saturate(fresnel * 1.45 + 0.12));
 
                 return half4(finalRGB, saturate(finalAlpha));
             }

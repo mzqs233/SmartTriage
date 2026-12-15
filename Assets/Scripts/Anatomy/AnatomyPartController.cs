@@ -90,7 +90,7 @@ namespace SmartTriage.Anatomy
             if (shader != null)
             {
                 var mat = new Material(shader);
-                mat.color = new Color(TriagePalette.UiAccentSky.r, TriagePalette.UiAccentSky.g, TriagePalette.UiAccentSky.b, 0.45f);
+                mat.color = new Color(TriagePalette.UiAccentTeal.r, TriagePalette.UiAccentTeal.g, TriagePalette.UiAccentTeal.b, 0.55f);
                 _leaderLine.sharedMaterial = mat;
             }
         }
