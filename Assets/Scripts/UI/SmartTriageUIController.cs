@@ -27,6 +27,8 @@ namespace SmartTriage.UI
         [SerializeField] private TriageCameraController cameraController;
         [SerializeField] private CustomAIClient aiClient;
         [SerializeField] private TMP_FontAsset uiFont;
+        [SerializeField] private TMP_FontAsset enUiFont;
+        private TMP_FontAsset ActiveFont => AppLocalization.IsEnglish && enUiFont != null ? enUiFont : uiFont;
 
         // Top Bar & 3-Step Clinical Stepper + Gender/Language Toggles
         private readonly UnityEngine.UI.Image[] _stepCircles = new UnityEngine.UI.Image[3];
@@ -131,12 +133,14 @@ namespace SmartTriage.UI
             AnatomyBodyController body,
             TriageCameraController cam,
             CustomAIClient client,
-            TMP_FontAsset font)
+            TMP_FontAsset font,
+            TMP_FontAsset englishFont = null)
         {
             bodyController = body;
             cameraController = cam;
             aiClient = client;
             uiFont = font;
+            enUiFont = englishFont;
         }
 
         private void Start()
@@ -1209,6 +1213,7 @@ namespace SmartTriage.UI
         private void HandleLanguageChanged(AppLanguage lang)
         {
             UpdateLangToggleVisuals(lang);
+            ApplyActiveFontToAllUI();
             foreach (var refresh in _localizedRefreshers)
                 refresh?.Invoke();
 
@@ -1252,6 +1257,29 @@ namespace SmartTriage.UI
             if (_settingsViewRoot != null && _settingsViewRoot.activeSelf && aiClient != null && CustomAIClient.IsDefaultPrompt(_systemPromptInput.text))
             {
                 _systemPromptInput.text = aiClient.GetEffectiveSystemPrompt();
+            }
+
+            if (_rootCanvasRect != null)
+                LayoutRebuilder.ForceRebuildLayoutImmediate(_rootCanvasRect);
+        }
+
+        private void ApplyActiveFontToAllUI()
+        {
+            var font = ActiveFont;
+            if (font == null) return;
+
+            var allTexts = GetComponentsInChildren<TMP_Text>(true);
+            for (int i = 0; i < allTexts.Length; i++)
+            {
+                if (allTexts[i] != null && allTexts[i].font != font)
+                    allTexts[i].font = font;
+            }
+
+            var allInputs = GetComponentsInChildren<TMP_InputField>(true);
+            for (int i = 0; i < allInputs.Length; i++)
+            {
+                if (allInputs[i] != null && allInputs[i].fontAsset != font)
+                    allInputs[i].fontAsset = font;
             }
         }
 
@@ -2575,7 +2603,8 @@ namespace SmartTriage.UI
             var go = new GameObject(name, typeof(RectTransform));
             go.transform.SetParent(parent, false);
             var tmp = go.AddComponent<TextMeshProUGUI>();
-            if (uiFont != null) tmp.font = uiFont;
+            var f = ActiveFont;
+            if (f != null) tmp.font = f;
             tmp.text = content;
             tmp.fontSize = size;
             tmp.fontStyle = style;
@@ -2673,7 +2702,8 @@ namespace SmartTriage.UI
             input.caretColor = TriagePalette.UiAccentTeal;
             input.selectionColor = new Color(TriagePalette.UiAccentTeal.r, TriagePalette.UiAccentTeal.g, TriagePalette.UiAccentTeal.b, 0.22f);
             input.lineType = multiLine ? TMP_InputField.LineType.MultiLineNewline : TMP_InputField.LineType.SingleLine;
-            if (uiFont != null) input.fontAsset = uiFont;
+            var f = ActiveFont;
+            if (f != null) input.fontAsset = f;
 
             return input;
         }

@@ -16,12 +16,16 @@ namespace SmartTriage.Anatomy
         [SerializeField] private Material serializedMaterial;
         [SerializeField] private Mesh maleMesh;
         [SerializeField] private Mesh femaleMesh;
+        [SerializeField] private MeshCollider maleCollider;
+        [SerializeField] private MeshCollider femaleCollider;
 
         public AnatomicalPartInfo Info { get; private set; }
 
         private MeshFilter _meshFilter;
         private MeshRenderer _renderer;
         private MeshCollider _collider;
+        private BodyGender _currentGender = BodyGender.Male;
+        private MeshCollider ActiveCollider => _currentGender == BodyGender.Female && femaleCollider != null ? femaleCollider : (maleCollider != null ? maleCollider : _collider);
         private MaterialPropertyBlock _mpb;
         private LineRenderer _leaderLine;
 
@@ -80,6 +84,14 @@ namespace SmartTriage.Anatomy
             ApplyVisuals(true);
         }
 
+        public void SetGenderAssets(Mesh male, Mesh female, MeshCollider maleCol, MeshCollider femaleCol)
+        {
+            maleMesh = male;
+            femaleMesh = female;
+            maleCollider = maleCol;
+            femaleCollider = femaleCol;
+        }
+
         public void SetGenderMeshes(Mesh male, Mesh female)
         {
             maleMesh = male;
@@ -88,6 +100,7 @@ namespace SmartTriage.Anatomy
 
         public void ApplyGender(BodyGender gender)
         {
+            _currentGender = gender;
             Mesh target = gender == BodyGender.Female && femaleMesh != null ? femaleMesh : maleMesh;
             if (target == null) return;
 
@@ -97,12 +110,17 @@ namespace SmartTriage.Anatomy
             if (_meshFilter != null && _meshFilter.sharedMesh != target)
                 _meshFilter.sharedMesh = target;
 
-            if (_collider != null && _collider.sharedMesh != target)
+            if (maleCollider != null && femaleCollider != null)
+            {
+                maleCollider.enabled = _isVisibleByFilter && (_currentGender == BodyGender.Male);
+                femaleCollider.enabled = _isVisibleByFilter && (_currentGender == BodyGender.Female);
+            }
+            else if (_collider != null && _collider.sharedMesh != target)
             {
                 bool wasEnabled = _collider.enabled;
                 _collider.enabled = false;
                 _collider.sharedMesh = target;
-                _collider.enabled = wasEnabled;
+                _collider.enabled = wasEnabled && _isVisibleByFilter;
             }
             UpdateLeaderLine();
         }
@@ -150,8 +168,15 @@ namespace SmartTriage.Anatomy
 
             if (_renderer != null)
                 _renderer.enabled = _isVisibleByFilter;
-            if (_collider != null)
+            if (maleCollider != null && femaleCollider != null)
+            {
+                maleCollider.enabled = _isVisibleByFilter && (_currentGender == BodyGender.Male);
+                femaleCollider.enabled = _isVisibleByFilter && (_currentGender == BodyGender.Female);
+            }
+            else if (_collider != null)
+            {
                 _collider.enabled = _isVisibleByFilter;
+            }
         }
 
         private void Update()
@@ -191,7 +216,8 @@ namespace SmartTriage.Anatomy
             _leaderLine.enabled = showLine;
             if (showLine)
             {
-                Vector3 centerOffset = _collider != null ? _collider.bounds.center - transform.position : Vector3.zero;
+                var activeCol = ActiveCollider;
+                Vector3 centerOffset = activeCol != null ? activeCol.bounds.center - transform.position : Vector3.zero;
                 _leaderLine.SetPosition(0, _baseLocalPos + centerOffset);
                 _leaderLine.SetPosition(1, transform.localPosition + centerOffset);
             }

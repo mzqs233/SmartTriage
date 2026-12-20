@@ -131,6 +131,8 @@ namespace SmartTriage.EditorTools
             {
                 string malePath = $"Assets/Models/Anatomy/{partInfo.objFileName}.obj";
                 string femalePath = $"Assets/Models/Anatomy/Female/{partInfo.objFileName}.obj";
+                EnsureMeshReadable(malePath);
+                EnsureMeshReadable(femalePath);
                 Mesh maleMesh = LoadMeshFromObj(malePath);
                 Mesh femaleMesh = LoadMeshFromObj(femalePath);
                 if (maleMesh == null)
@@ -155,11 +157,17 @@ namespace SmartTriage.EditorTools
                     ? ShadowCastingMode.Off
                     : ShadowCastingMode.On;
 
-                var mc = partGo.AddComponent<MeshCollider>();
-                mc.sharedMesh = maleMesh;
+                // Dual pre-baked MeshColliders so toggling Male/Female never requires runtime PhysX mesh cooking
+                var maleMc = partGo.AddComponent<MeshCollider>();
+                maleMc.sharedMesh = maleMesh;
+                maleMc.enabled = true;
+
+                var femaleMc = partGo.AddComponent<MeshCollider>();
+                femaleMc.sharedMesh = femaleMesh;
+                femaleMc.enabled = false;
 
                 var ctrl = partGo.AddComponent<AnatomyPartController>();
-                ctrl.SetGenderMeshes(maleMesh, femaleMesh);
+                ctrl.SetGenderAssets(maleMesh, femaleMesh, maleMc, femaleMc);
                 Material mat = partInfo.layer == AnatomyLayerType.SurfaceSkin ? skinMat : opaqueMat;
                 Color c = ResolveTissueColor(partInfo.visualKind);
                 ctrl.Initialize(partInfo, mat, c);
@@ -189,7 +197,8 @@ namespace SmartTriage.EditorTools
             var aiClient = canvasGo.AddComponent<CustomAIClient>();
             var uiCtrl = canvasGo.AddComponent<SmartTriageUIController>();
             var cnFont = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>("Assets/Fonts/SimHei_SDF.asset");
-            uiCtrl.BindRuntimeReferences(bodyCtrl, cam != null ? cam.GetComponent<TriageCameraController>() : null, aiClient, cnFont);
+            var enFont = EnsureSegoeUIFontAsset(cnFont);
+            uiCtrl.BindRuntimeReferences(bodyCtrl, cam != null ? cam.GetComponent<TriageCameraController>() : null, aiClient, cnFont, enFont);
 
             AssetDatabase.SaveAssets();
             EditorSceneManager.SaveScene(scene, "Assets/Scenes/SmartTriage.unity");
@@ -239,6 +248,70 @@ namespace SmartTriage.EditorTools
 
             EditorUtility.SetDirty(mat);
             return mat;
+        }
+
+        private static void EnsureMeshReadable(string assetPath)
+        {
+            if (AssetImporter.GetAtPath(assetPath) is ModelImporter importer && !importer.isReadable)
+            {
+                importer.isReadable = true;
+                importer.SaveAndReimport();
+            }
+        }
+
+        private static TMP_FontAsset EnsureSegoeUIFontAsset(TMP_FontAsset zhFallback)
+        {
+            const string sdfPath = "Assets/Fonts/SegoeUI_SDF.asset";
+            const string ttfPath = "Assets/Fonts/SegoeUI.ttf";
+
+            var enFont = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(sdfPath);
+            if (enFont == null)
+            {
+                var sourceFont = AssetDatabase.LoadAssetAtPath<Font>(ttfPath);
+                if (sourceFont == null)
+                {
+                    Debug.LogWarning($"[SmartTriageSceneBuilder] Missing {ttfPath}, falling back to LiberationSans SDF.");
+                    enFont = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>("Assets/TextMesh Pro/Resources/Fonts & Materials/LiberationSans SDF.asset");
+                }
+                else
+                {
+                    enFont = TMP_FontAsset.CreateFontAsset(
+                        sourceFont,
+                        90,
+                        9,
+                        UnityEngine.TextCore.LowLevel.GlyphRenderMode.SDFAA,
+                        1024,
+                        1024,
+                        AtlasPopulationMode.Dynamic,
+                        true);
+                    enFont.name = "SegoeUI_SDF";
+                    AssetDatabase.CreateAsset(enFont, sdfPath);
+                    if (enFont.atlasTexture != null)
+                    {
+                        enFont.atlasTexture.name = "SegoeUI_SDF Atlas";
+                        AssetDatabase.AddObjectToAsset(enFont.atlasTexture, enFont);
+                    }
+                    if (enFont.material != null)
+                    {
+                        enFont.material.name = "SegoeUI_SDF Material";
+                        AssetDatabase.AddObjectToAsset(enFont.material, enFont);
+                    }
+                    Debug.Log($"[SmartTriageSceneBuilder] Created dynamic TMP font asset: {sdfPath}");
+                }
+            }
+
+            if (enFont != null && zhFallback != null)
+            {
+                if (enFont.fallbackFontAssetTable == null)
+                    enFont.fallbackFontAssetTable = new List<TMP_FontAsset>();
+                if (!enFont.fallbackFontAssetTable.Contains(zhFallback))
+                {
+                    enFont.fallbackFontAssetTable.Add(zhFallback);
+                    EditorUtility.SetDirty(enFont);
+                }
+            }
+
+            return enFont;
         }
 
         private static Mesh LoadMeshFromObj(string assetPath)

@@ -200,7 +200,7 @@ namespace SmartTriage.Cam
                     _orbitLastPos = pos;
                     _touchTotalDragPx += delta.magnitude;
                     _targetYaw += delta.x * 0.28f;
-                    _targetPitch = Mathf.Clamp(_targetPitch - delta.y * 0.24f, -35f, 65f);
+                    _targetPitch = Mathf.Clamp(_targetPitch - delta.y * 0.24f, -32f, 62f);
                 }
                 return true;
             }
@@ -246,7 +246,7 @@ namespace SmartTriage.Cam
                 Vector2 delta = mouse.delta.ReadValue();
                 _totalDragPixels += delta.magnitude;
                 _targetYaw += delta.x * 0.28f;
-                _targetPitch = Mathf.Clamp(_targetPitch - delta.y * 0.24f, -35f, 65f);
+                _targetPitch = Mathf.Clamp(_targetPitch - delta.y * 0.24f, -32f, 62f);
             }
 
             if (_pointerDownOn3D && mouse.leftButton.wasReleasedThisFrame)
@@ -392,7 +392,9 @@ namespace SmartTriage.Cam
 
         private void ApplyCameraTransformImmediate()
         {
-            Quaternion rot = Quaternion.Euler(_pitch, _yaw, 0f);
+            // Negate pitch so positive pitch places the camera above the subject looking slightly down,
+            // and dragging mouse UP (delta.y > 0 -> pitch decreases) lowers the camera so the model moves UP with the mouse.
+            Quaternion rot = Quaternion.Euler(-_pitch, _yaw, 0f);
             // Camera sits at +Z looking toward _pivot along -Z; viewer's right is rot * Vector3.left.
             // Shifting both camera and look-at target slightly toward viewer's right keeps the body centered
             // inside the left/middle viewport (clear of the 512px right triage drawer) at EVERY orbit angle & zoom.
