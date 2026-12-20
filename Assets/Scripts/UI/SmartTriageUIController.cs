@@ -41,6 +41,30 @@ namespace SmartTriage.UI
         private readonly Dictionary<string, TextMeshProUGUI> _modalSiblingRoomTexts = new Dictionary<string, TextMeshProUGUI>();
         private bool _modalDeptIsEmergency;
 
+        // Right Drawer Dual Mode: Smart Triage vs Medical Science
+        private enum RightPanelMode { Triage, Science }
+        private RightPanelMode _panelMode = RightPanelMode.Triage;
+        private StyledButtonRef _tabTriageBtn;
+        private StyledButtonRef _tabScienceBtn;
+        private GameObject _triageFooter;
+        private UnityEngine.UI.ScrollRect _scienceScrollRect;
+        private RectTransform _scienceContentRect;
+        private GameObject _scienceFooter;
+        private int _selectedQuizAnswer = -1;
+        private string _lastQuizPartId = "";
+
+        // Interactive 4-Step Onboarding Walkthrough
+        private GameObject _onboardingOverlay;
+        private readonly UnityEngine.UI.Image[] _onboardDots = new UnityEngine.UI.Image[4];
+        private TextMeshProUGUI _onboardStepBadge;
+        private TextMeshProUGUI _onboardTitle;
+        private TextMeshProUGUI _onboardBody;
+        private StyledButtonRef _onboardPrevBtn;
+        private StyledButtonRef _onboardNextBtn;
+        private StyledButtonRef _onboardScienceShortcutBtn;
+        private int _onboardStepIndex;
+        private bool _hasAutoShownGuide;
+
         // Left Vertical Control Dock
         private readonly List<StyledButtonRef> _viewPresetBtns = new List<StyledButtonRef>();
         private readonly List<StyledButtonRef> _layerFilterBtns = new List<StyledButtonRef>();
@@ -168,6 +192,11 @@ namespace SmartTriage.UI
             SubscribeEvents();
             RefreshOverviewUI();
             AddWelcomeAIMessage();
+            if (!_hasAutoShownGuide)
+            {
+                _hasAutoShownGuide = true;
+                OpenOnboardingGuide(0);
+            }
         }
 
         private void OnDestroy()
@@ -228,6 +257,7 @@ namespace SmartTriage.UI
             BuildRightTriageDrawer();
             BuildFloatingAIAssistant();
             BuildTriageResultModal();
+            BuildOnboardingGuide();
         }
 
         private void Update()
@@ -265,7 +295,7 @@ namespace SmartTriage.UI
             bRt.anchorMin = new Vector2(0f, 0.5f);
             bRt.anchorMax = new Vector2(0f, 0.5f);
             bRt.pivot = new Vector2(0f, 0.5f);
-            bRt.anchoredPosition = new Vector2(28f, 0f);
+            bRt.anchoredPosition = new Vector2(22f, 0f);
             bRt.sizeDelta = new Vector2(420f, 52f);
 
             var bHlg = brandGo.AddComponent<HorizontalLayoutGroup>();
@@ -297,8 +327,8 @@ namespace SmartTriage.UI
             crossRt.offsetMin = new Vector2(6f, 6f);
             crossRt.offsetMax = new Vector2(-6f, -6f);
 
-            var title = CreateText("AppTitle", brandGo.transform, "SmartTriage · 智能3D医疗导诊", 20, FontStyles.Bold, TriagePalette.UiTextPrimary);
-            BindLoc(title, "SmartTriage · 智能3D医疗导诊", "SmartTriage · 3D Triage");
+            var title = CreateText("AppTitle", brandGo.transform, "交互式人体科普和智能导诊系统", 19, FontStyles.Bold, TriagePalette.UiTextPrimary);
+            BindLoc(title, "交互式人体科普和智能导诊系统", "Interactive Anatomy & Smart Triage");
             title.alignment = TextAlignmentOptions.MidlineLeft;
             SetLayoutElement(title.gameObject, prefW: 360f, prefH: 42f);
 
@@ -309,11 +339,11 @@ namespace SmartTriage.UI
             sRt.anchorMin = new Vector2(0.5f, 0.5f);
             sRt.anchorMax = new Vector2(0.5f, 0.5f);
             sRt.pivot = new Vector2(0.5f, 0.5f);
-            sRt.anchoredPosition = new Vector2(-42f, 0f);
-            sRt.sizeDelta = new Vector2(520f, 44f);
+            sRt.anchoredPosition = new Vector2(-62f, 0f);
+            sRt.sizeDelta = new Vector2(460f, 44f);
 
             var sHlg = stepperGo.AddComponent<HorizontalLayoutGroup>();
-            sHlg.spacing = 10f;
+            sHlg.spacing = 8f;
             sHlg.childAlignment = TextAnchor.MiddleCenter;
             sHlg.childControlWidth = true;
             sHlg.childControlHeight = true;
@@ -327,29 +357,29 @@ namespace SmartTriage.UI
                 var stepItem = new GameObject($"Step_{i + 1}", typeof(RectTransform));
                 stepItem.transform.SetParent(stepperGo.transform, false);
                 var itemHlg = stepItem.AddComponent<HorizontalLayoutGroup>();
-                itemHlg.spacing = 8f;
+                itemHlg.spacing = 6f;
                 itemHlg.childAlignment = TextAnchor.MiddleCenter;
                 itemHlg.childControlWidth = true;
                 itemHlg.childControlHeight = true;
                 itemHlg.childForceExpandWidth = false;
                 itemHlg.childForceExpandHeight = false;
-                SetLayoutElement(stepItem, prefW: 120f, prefH: 36f);
+                SetLayoutElement(stepItem, prefW: 112f, prefH: 36f);
 
                 var circleGo = new GameObject("Circle", typeof(RectTransform));
                 circleGo.transform.SetParent(stepItem.transform, false);
                 var circleImg = circleGo.AddComponent<UnityEngine.UI.Image>();
                 circleImg.sprite = RuntimeUISprites.Circle;
                 circleImg.raycastTarget = false;
-                SetLayoutElement(circleGo, prefW: 28f, prefH: 28f);
+                SetLayoutElement(circleGo, prefW: 26f, prefH: 26f);
 
-                var numTmp = CreateText("Num", circleGo.transform, (i + 1).ToString(), 15, FontStyles.Bold, Color.white);
+                var numTmp = CreateText("Num", circleGo.transform, (i + 1).ToString(), 14, FontStyles.Bold, Color.white);
                 numTmp.alignment = TextAlignmentOptions.Center;
                 StretchFull(numTmp.GetComponent<RectTransform>());
 
-                var lblTmp = CreateText("Label", stepItem.transform, stepTitlesZh[i], 15, FontStyles.Bold, TriagePalette.UiTextSecondary);
+                var lblTmp = CreateText("Label", stepItem.transform, stepTitlesZh[i], 14, FontStyles.Bold, TriagePalette.UiTextSecondary);
                 BindLoc(lblTmp, stepTitlesZh[i], stepTitlesEn[i]);
                 lblTmp.alignment = TextAlignmentOptions.MidlineLeft;
-                SetLayoutElement(lblTmp.gameObject, prefW: 84f, prefH: 32f);
+                SetLayoutElement(lblTmp.gameObject, prefW: 78f, prefH: 32f);
 
                 _stepCircles[i] = circleImg;
                 _stepNumbers[i] = numTmp;
@@ -358,28 +388,44 @@ namespace SmartTriage.UI
                 if (i < 2)
                 {
                     var conn = CreateImage($"Conn_{i}", stepperGo.transform, TriagePalette.UiBorder);
-                    SetLayoutElement(conn.gameObject, prefW: 36f, prefH: 2f);
+                    SetLayoutElement(conn.gameObject, prefW: 24f, prefH: 2f);
                     _stepConnectors[i] = conn;
                 }
             }
 
-            // Right Controls Group: Gender Pill (男/女) + Language Pill (中文/EN) + Reset View
+            // Right Controls Group: Guide Button + Gender Pill + Language Pill + Reset View
             var rightGroup = new GameObject("TopBarRightControls", typeof(RectTransform));
             rightGroup.transform.SetParent(bar.transform, false);
             var rgRt = rightGroup.GetComponent<RectTransform>();
             rgRt.anchorMin = new Vector2(1f, 0.5f);
             rgRt.anchorMax = new Vector2(1f, 0.5f);
             rgRt.pivot = new Vector2(1f, 0.5f);
-            rgRt.anchoredPosition = new Vector2(-24f, 0f);
-            rgRt.sizeDelta = new Vector2(468f, 46f);
+            rgRt.anchoredPosition = new Vector2(-20f, 0f);
+            rgRt.sizeDelta = new Vector2(536f, 46f);
 
             var rgHlg = rightGroup.AddComponent<HorizontalLayoutGroup>();
-            rgHlg.spacing = 10f;
+            rgHlg.spacing = 8f;
             rgHlg.childAlignment = TextAnchor.MiddleRight;
             rgHlg.childControlWidth = true;
             rgHlg.childControlHeight = true;
             rgHlg.childForceExpandWidth = false;
             rgHlg.childForceExpandHeight = false;
+
+            // Onboarding Guide Button
+            var guideBtn = CreateStyledButton(
+                "GuideBtn",
+                rightGroup.transform,
+                "操作引导",
+                TriagePalette.UiAccentTealSoft,
+                TriagePalette.UiAccentTealBorder,
+                TriagePalette.UiAccentTealHover,
+                92f,
+                40f,
+                () => OpenOnboardingGuide(0),
+                usePill: true,
+                fontSize: 13,
+                bold: true);
+            BindLoc(guideBtn.Label, "操作引导", "Guide");
 
             // Gender Segmented Pill
             var genderPill = CreateRoundedCard("GenderTogglePill", rightGroup.transform, TriagePalette.UiCard, TriagePalette.UiBorder, usePill: true, withShadow: false);
@@ -390,14 +436,14 @@ namespace SmartTriage.UI
             gpHlg.childControlHeight = true;
             gpHlg.childForceExpandWidth = false;
             gpHlg.childForceExpandHeight = true;
-            SetLayoutElement(genderPill, prefW: 152f, prefH: 42f);
+            SetLayoutElement(genderPill, prefW: 146f, prefH: 40f);
 
             _genderBtns.Clear();
-            var maleBtn = CreateStyledButton("GenderMaleBtn", genderPill.transform, "男", TriagePalette.UiAccentTeal, Color.clear, Color.white, 72f, 36f,
-                () => bodyController?.SetGender(BodyGender.Male), usePill: true, fontSize: 14, bold: true);
+            var maleBtn = CreateStyledButton("GenderMaleBtn", genderPill.transform, "男", TriagePalette.UiAccentTeal, Color.clear, Color.white, 69f, 34f,
+                () => bodyController?.SetGender(BodyGender.Male), usePill: true, fontSize: 13, bold: true);
             BindLoc(maleBtn.Label, "男", "Male");
-            var femaleBtn = CreateStyledButton("GenderFemaleBtn", genderPill.transform, "女", Color.clear, Color.clear, TriagePalette.UiTextSecondary, 72f, 36f,
-                () => bodyController?.SetGender(BodyGender.Female), usePill: true, fontSize: 14, bold: false);
+            var femaleBtn = CreateStyledButton("GenderFemaleBtn", genderPill.transform, "女", Color.clear, Color.clear, TriagePalette.UiTextSecondary, 69f, 34f,
+                () => bodyController?.SetGender(BodyGender.Female), usePill: true, fontSize: 13, bold: false);
             BindLoc(femaleBtn.Label, "女", "Female");
             _genderBtns.Add(maleBtn);
             _genderBtns.Add(femaleBtn);
@@ -412,12 +458,12 @@ namespace SmartTriage.UI
             lpHlg.childControlHeight = true;
             lpHlg.childForceExpandWidth = false;
             lpHlg.childForceExpandHeight = true;
-            SetLayoutElement(langPill, prefW: 126f, prefH: 42f);
+            SetLayoutElement(langPill, prefW: 118f, prefH: 40f);
 
             _langBtns.Clear();
-            var zhBtn = CreateStyledButton("LangZhBtn", langPill.transform, "中文", TriagePalette.UiAccentTeal, Color.clear, Color.white, 60f, 36f,
+            var zhBtn = CreateStyledButton("LangZhBtn", langPill.transform, "中文", TriagePalette.UiAccentTeal, Color.clear, Color.white, 56f, 34f,
                 () => AppLocalization.SetLanguage(AppLanguage.ZhCN), usePill: true, fontSize: 13, bold: true);
-            var enBtn = CreateStyledButton("LangEnBtn", langPill.transform, "EN", Color.clear, Color.clear, TriagePalette.UiTextSecondary, 58f, 36f,
+            var enBtn = CreateStyledButton("LangEnBtn", langPill.transform, "EN", Color.clear, Color.clear, TriagePalette.UiTextSecondary, 54f, 34f,
                 () => AppLocalization.SetLanguage(AppLanguage.EnUS), usePill: true, fontSize: 13, bold: false);
             _langBtns.Add(zhBtn);
             _langBtns.Add(enBtn);
@@ -431,8 +477,8 @@ namespace SmartTriage.UI
                 TriagePalette.UiSurface,
                 TriagePalette.UiBorder,
                 TriagePalette.UiTextPrimary,
-                122f,
-                42f,
+                108f,
+                40f,
                 () =>
                 {
                     bodyController?.ResetToOverview();
@@ -441,9 +487,9 @@ namespace SmartTriage.UI
                     UpdateLayerFilterVisuals(0);
                 },
                 usePill: false,
-                fontSize: 15,
+                fontSize: 14,
                 bold: false);
-            BindLoc(resetBtn.Label, "重置视角", "Reset View");
+            BindLoc(resetBtn.Label, "重置视角", "Reset");
 
             UpdateStepperState(0);
         }
@@ -670,10 +716,54 @@ namespace SmartTriage.UI
             ldRt.anchoredPosition = Vector2.zero;
             ldRt.sizeDelta = new Vector2(1.5f, 0f);
 
+            // Dual-Mode Segmented Tabs at top of Right Drawer (智能导诊 | 医学科普)
+            const float tabBarHeight = 60f;
+            var tabBar = new GameObject("RightModeTabBar", typeof(RectTransform));
+            tabBar.transform.SetParent(drawer.transform, false);
+            var tbRt = tabBar.GetComponent<RectTransform>();
+            tbRt.anchorMin = new Vector2(0f, 1f);
+            tbRt.anchorMax = new Vector2(1f, 1f);
+            tbRt.pivot = new Vector2(0.5f, 1f);
+            tbRt.anchoredPosition = Vector2.zero;
+            tbRt.sizeDelta = new Vector2(0f, tabBarHeight);
+
+            var tabPillBg = CreateRoundedCard("ModeTabsPill", tabBar.transform, TriagePalette.UiCard, TriagePalette.UiBorder, usePill: true, withShadow: false);
+            var tpRt = tabPillBg.GetComponent<RectTransform>();
+            tpRt.anchorMin = new Vector2(0f, 0.5f);
+            tpRt.anchorMax = new Vector2(1f, 0.5f);
+            tpRt.pivot = new Vector2(0.5f, 0.5f);
+            tpRt.offsetMin = new Vector2(24f, -21f);
+            tpRt.offsetMax = new Vector2(-24f, 21f);
+            var tpHlg = tabPillBg.AddComponent<HorizontalLayoutGroup>();
+            tpHlg.padding = new RectOffset(4, 4, 4, 4);
+            tpHlg.spacing = 6f;
+            tpHlg.childControlWidth = true;
+            tpHlg.childControlHeight = true;
+            tpHlg.childForceExpandWidth = true;
+            tpHlg.childForceExpandHeight = true;
+
+            _tabTriageBtn = CreateStyledButton("TabTriageBtn", tabPillBg.transform, "智能导诊",
+                TriagePalette.UiAccentTeal, Color.clear, Color.white, 0f, 34f,
+                () => SwitchRightPanelMode(RightPanelMode.Triage), flexW: 1f, usePill: true, fontSize: 15, bold: true);
+            BindLoc(_tabTriageBtn.Label, "智能导诊", "Smart Triage");
+
+            _tabScienceBtn = CreateStyledButton("TabScienceBtn", tabPillBg.transform, "医学科普",
+                Color.clear, Color.clear, TriagePalette.UiTextSecondary, 0f, 34f,
+                () => SwitchRightPanelMode(RightPanelMode.Science), flexW: 1f, usePill: true, fontSize: 15, bold: false);
+            BindLoc(_tabScienceBtn.Label, "医学科普", "Medical Science");
+
+            var tabDiv = CreateImage("TabBarDivider", tabBar.transform, TriagePalette.UiDivider);
+            var tdBarRt = tabDiv.GetComponent<RectTransform>();
+            tdBarRt.anchorMin = new Vector2(0f, 0f);
+            tdBarRt.anchorMax = new Vector2(1f, 0f);
+            tdBarRt.pivot = new Vector2(0.5f, 0f);
+            tdBarRt.anchoredPosition = Vector2.zero;
+            tdBarRt.sizeDelta = new Vector2(0f, 1.5f);
+
             // ScrollView above sticky footer
             float footerHeight = 94f;
             var (scroll, content) = CreateScrollView("TriageScroll", drawer.transform,
-                new Vector2(24f, footerHeight + 6f), new Vector2(-20f, -18f));
+                new Vector2(24f, footerHeight + 6f), new Vector2(-20f, -(tabBarHeight + 6f)));
             _triageScrollRect = scroll;
             var contentVlg = content.GetComponent<VerticalLayoutGroup>();
             contentVlg.spacing = 16f;
@@ -875,13 +965,29 @@ namespace SmartTriage.UI
                 TriagePalette.UiAccentTealBorder,
                 TriagePalette.UiAccentTealHover,
                 0f,
-                48f,
+                46f,
                 SendCurrentContextToAI,
                 flexW: 1f,
                 usePill: false,
-                fontSize: 15,
+                fontSize: 14,
                 bold: true);
             BindLoc(askAiBtn.Label, "发送病情给 AI 导诊助手获取深度建议", "Ask AI Assistant for Advice");
+
+            var finishCardBtn = CreateStyledButton(
+                "FinishTriageCardBtn",
+                _resultCardRoot.transform,
+                "结束导诊 · 恢复初始模式",
+                TriagePalette.UiSurface,
+                TriagePalette.UiBorder,
+                TriagePalette.UiTextPrimary,
+                0f,
+                42f,
+                FinishTriageAndResetToInitial,
+                flexW: 1f,
+                usePill: false,
+                fontSize: 14,
+                bold: false);
+            BindLoc(finishCardBtn.Label, "结束导诊 · 恢复初始模式", "Finish & Reset to Start");
 
             _resultCardRoot.SetActive(false);
 
@@ -890,6 +996,7 @@ namespace SmartTriage.UI
             // =================================================================
             var footer = new GameObject("TriageFooter", typeof(RectTransform));
             footer.transform.SetParent(drawer.transform, false);
+            _triageFooter = footer;
             var fImg = footer.AddComponent<UnityEngine.UI.Image>();
             fImg.color = TriagePalette.UiSurface;
             var fRt = footer.GetComponent<RectTransform>();
@@ -928,6 +1035,10 @@ namespace SmartTriage.UI
             aRt.anchoredPosition = Vector2.zero;
             aRt.offsetMin = new Vector2(28f, -28f);
             aRt.offsetMax = new Vector2(-28f, 28f);
+
+            // Build Medical Popular Science tab view inside the same drawer
+            BuildMedicalScienceView(drawer.transform, tabBarHeight, footerHeight);
+            UpdateRightModeTabVisuals();
         }
 
         private void BuildFloatingAIAssistant()
@@ -1007,14 +1118,14 @@ namespace SmartTriage.UI
             qRt.anchoredPosition = new Vector2(0f, 64f);
             qRt.sizeDelta = new Vector2(0f, 40f);
 
-            var qp1 = CreateStyledButton("QP1", quickRow.transform, "解读当前症状", TriagePalette.UiSurface, TriagePalette.UiBorder, TriagePalette.UiTextPrimary, 0f, 40f,
+            var qp1 = CreateStyledButton("QP1", quickRow.transform, "器官科普讲解", TriagePalette.UiSurface, TriagePalette.UiBorder, TriagePalette.UiTextPrimary, 0f, 40f,
+                () => SubmitAIMessage(AppLocalization.T("请用简洁3项科普我当前选中的器官或部位：核心功能、日常养护、常见误区。", "Explain the selected organ concisely in 3 blocks: Function, Daily Care, and Myth vs Fact.")),
+                flexW: 1f, usePill: true, fontSize: 13);
+            BindLoc(qp1.Label, "器官科普讲解", "Organ Info");
+            var qp2 = CreateStyledButton("QP2", quickRow.transform, "解读当前症状", TriagePalette.UiSurface, TriagePalette.UiBorder, TriagePalette.UiTextPrimary, 0f, 40f,
                 () => SubmitAIMessage(AppLocalization.T("请结合我选中的人体部位和症状，用简洁4项给出建议。", "Based on my selected body part and symptoms, give concise 4-block triage guidance.")),
                 flexW: 1f, usePill: true, fontSize: 13);
-            BindLoc(qp1.Label, "解读当前症状", "Analyze");
-            var qp2 = CreateStyledButton("QP2", quickRow.transform, "就诊前注意", TriagePalette.UiSurface, TriagePalette.UiBorder, TriagePalette.UiTextPrimary, 0f, 40f,
-                () => SubmitAIMessage(AppLocalization.T("去医院就诊前需要哪些关键准备？", "What key preparations should I make before my visit?")),
-                flexW: 1f, usePill: true, fontSize: 13);
-            BindLoc(qp2.Label, "就诊前注意", "Visit Prep");
+            BindLoc(qp2.Label, "解读当前症状", "Analyze");
             var qp3 = CreateStyledButton("QP3", quickRow.transform, "是否需急诊", TriagePalette.UiSurface, TriagePalette.UiBorder, TriagePalette.UiTextPrimary, 0f, 40f,
                 () => SubmitAIMessage(AppLocalization.T("出现哪些红旗信号需要立刻急诊？", "Which red-flag symptoms require immediate ER care?")),
                 flexW: 1f, usePill: true, fontSize: 13);
@@ -1259,6 +1370,10 @@ namespace SmartTriage.UI
                 _systemPromptInput.text = aiClient.GetEffectiveSystemPrompt();
             }
 
+            RefreshMedicalScienceView();
+            if (_onboardingOverlay != null && _onboardingOverlay.activeSelf)
+                UpdateOnboardingStep(_onboardStepIndex);
+
             if (_rootCanvasRect != null)
                 LayoutRebuilder.ForceRebuildLayoutImmediate(_rootCanvasRect);
         }
@@ -1374,6 +1489,9 @@ namespace SmartTriage.UI
             PopulateSymptomChips(part, preserveSelected: false);
             _resultCardRoot.SetActive(false);
             _lastResult = null;
+            _selectedQuizAnswer = -1;
+            _lastQuizPartId = "";
+            RefreshMedicalScienceView();
             RebuildParentLayouts(_symptomChipContainer);
         }
 
@@ -1408,6 +1526,9 @@ namespace SmartTriage.UI
             _lastResult = null;
             UpdateQuickRegionVisuals(null);
             UpdateStepperState(0);
+            _selectedQuizAnswer = -1;
+            _lastQuizPartId = "";
+            RefreshMedicalScienceView();
         }
 
         private void UpdateStepperState(int activeStepIndex)
@@ -1726,10 +1847,25 @@ namespace SmartTriage.UI
             spacer.transform.SetParent(header.transform, false);
             SetLayoutElement(spacer, flexW: 1f, prefH: 20f);
 
+            var finishModalBtn = CreateStyledButton(
+                "FinishTriageModalBtn",
+                header.transform,
+                "结束导诊",
+                TriagePalette.UiAccentTeal,
+                Color.clear,
+                Color.white,
+                110f,
+                40f,
+                FinishTriageAndResetToInitial,
+                usePill: true,
+                fontSize: 15,
+                bold: true);
+            BindLoc(finishModalBtn.Label, "结束导诊", "Finish");
+
             var closeModalBtn = CreateStyledButton(
                 "CloseModalBtn",
                 header.transform,
-                "关闭窗口",
+                "返回修改",
                 TriagePalette.UiSurface,
                 TriagePalette.UiBorder,
                 TriagePalette.UiTextPrimary,
@@ -1737,9 +1873,9 @@ namespace SmartTriage.UI
                 40f,
                 CloseTriageResultModal,
                 usePill: true,
-                fontSize: 15,
-                bold: true);
-            BindLoc(closeModalBtn.Label, "关闭窗口", "Close");
+                fontSize: 14,
+                bold: false);
+            BindLoc(closeModalBtn.Label, "返回修改", "Back");
 
             // Main Split Body: Left Triage Summary (430px) + Right 3D Virtual Hospital Map (flexW: 1)
             var body = new GameObject("ModalBody", typeof(RectTransform));
@@ -2302,8 +2438,555 @@ namespace SmartTriage.UI
         private void AddWelcomeAIMessage()
         {
             AppendChatBubble(false, AppLocalization.T(
-                "您好！我是智能导诊助手。\n• 拖动胶囊可自由移动位置\n• 选定 3D 部位后点【同步】获取简洁建议\n• 点右上角【API设置】可接入 DeepSeek",
-                "Hi! I'm your triage assistant.\n• Drag this capsule anywhere\n• Tap [Sync] after picking a 3D part\n• Open [API] to connect DeepSeek / OpenAI"));
+                "您好！我是《交互式人体科普和智能导诊系统》AI助手。\n• 可点【器官科普讲解】学习功能、养护与误区\n• 选中症状后点【同步】获取简洁分诊建议\n• 点右上角【API设置】可接入 DeepSeek",
+                "Hi! I'm the AI assistant for Interactive Anatomy & Smart Triage.\n• Tap [Organ Info] for science & daily care\n• Tap [Sync] after picking symptoms for triage\n• Open [API] to connect DeepSeek / OpenAI"));
+        }
+
+        private void ResetAIChatToWelcome()
+        {
+            if (aiClient != null)
+                aiClient.ClearHistory();
+            if (_chatContentRect != null)
+                ClearChildren(_chatContentRect);
+            if (_chatInput != null)
+                _chatInput.text = "";
+            AddWelcomeAIMessage();
+        }
+
+        // =========================================================================
+        // MEDICAL POPULAR SCIENCE VIEW (36 ANATOMICAL PARTS + INTERACTIVE QUIZ)
+        // =========================================================================
+        private void BuildMedicalScienceView(Transform drawerParent, float tabBarHeight, float footerHeight)
+        {
+            var (sciScroll, sciContent) = CreateScrollView("ScienceScroll", drawerParent,
+                new Vector2(24f, footerHeight + 6f), new Vector2(-20f, -(tabBarHeight + 6f)));
+            _scienceScrollRect = sciScroll;
+            _scienceContentRect = sciContent;
+            var sVlg = sciContent.GetComponent<VerticalLayoutGroup>();
+            sVlg.spacing = 12f;
+            sVlg.padding = new RectOffset(4, 10, 6, 18);
+
+            // Sticky Science Footer
+            _scienceFooter = new GameObject("ScienceFooter", typeof(RectTransform));
+            _scienceFooter.transform.SetParent(drawerParent, false);
+            var sfImg = _scienceFooter.AddComponent<UnityEngine.UI.Image>();
+            sfImg.color = TriagePalette.UiSurface;
+            var sfRt = _scienceFooter.GetComponent<RectTransform>();
+            sfRt.anchorMin = new Vector2(0f, 0f);
+            sfRt.anchorMax = new Vector2(1f, 0f);
+            sfRt.pivot = new Vector2(0.5f, 0f);
+            sfRt.anchoredPosition = Vector2.zero;
+            sfRt.sizeDelta = new Vector2(0f, footerHeight);
+
+            var topDiv = CreateImage("SciFooterTopBorder", _scienceFooter.transform, TriagePalette.UiDivider);
+            var tdRt = topDiv.GetComponent<RectTransform>();
+            tdRt.anchorMin = new Vector2(0f, 1f);
+            tdRt.anchorMax = new Vector2(1f, 1f);
+            tdRt.pivot = new Vector2(0.5f, 1f);
+            tdRt.anchoredPosition = Vector2.zero;
+            tdRt.sizeDelta = new Vector2(0f, 1.5f);
+
+            var row = CreateHorizontalRow("SciFooterRow", _scienceFooter.transform, 52f, 10f);
+            var rowRt = row.GetComponent<RectTransform>();
+            rowRt.anchorMin = new Vector2(0f, 0.5f);
+            rowRt.anchorMax = new Vector2(1f, 0.5f);
+            rowRt.pivot = new Vector2(0.5f, 0.5f);
+            rowRt.offsetMin = new Vector2(24f, -26f);
+            rowRt.offsetMax = new Vector2(-24f, 26f);
+
+            var toTriageBtn = CreateStyledButton("SciToTriageBtn", row.transform, "该部位不适？去智能导诊",
+                TriagePalette.UiAccentTeal, Color.clear, Color.white, 0f, 52f,
+                () => SwitchRightPanelMode(RightPanelMode.Triage), flexW: 1.55f, usePill: false, fontSize: 15, bold: true);
+            BindLoc(toTriageBtn.Label, "该部位不适？去智能导诊", "Check Symptoms → Triage");
+
+            var askSciAiBtn = CreateStyledButton("SciAskAIBtn", row.transform, "AI 深入讲解",
+                TriagePalette.UiAccentTealSoft, TriagePalette.UiAccentTealBorder, TriagePalette.UiAccentTealHover, 0f, 52f,
+                () =>
+                {
+                    if (!_aiBubble.IsExpanded) _aiBubble.SetExpanded(true);
+                    if (_settingsViewRoot.activeSelf) ToggleAISettingsView();
+                    var p = bodyController != null ? bodyController.SelectedPart : null;
+                    string topic = p != null ? p.LocalizedName : AppLocalization.T("人体主要脏器", "major human organs");
+                    SubmitAIMessage(AppLocalization.T(
+                        $"请用简洁3项科普「{topic}」：核心功能、日常养护、常见误区。",
+                        $"Give a concise 3-block science summary of '{topic}': Function, Daily Care, and Myth vs Fact."));
+                }, flexW: 1f, usePill: false, fontSize: 14, bold: true);
+            BindLoc(askSciAiBtn.Label, "AI 深入讲解", "Ask AI");
+
+            _scienceScrollRect.gameObject.SetActive(false);
+            _scienceFooter.SetActive(false);
+            RefreshMedicalScienceView();
+        }
+
+        private void SwitchRightPanelMode(RightPanelMode mode)
+        {
+            _panelMode = mode;
+            UpdateRightModeTabVisuals();
+            bool isSci = mode == RightPanelMode.Science;
+
+            if (_triageScrollRect != null) _triageScrollRect.gameObject.SetActive(!isSci);
+            if (_triageFooter != null) _triageFooter.SetActive(!isSci);
+            if (_scienceScrollRect != null) _scienceScrollRect.gameObject.SetActive(isSci);
+            if (_scienceFooter != null) _scienceFooter.SetActive(isSci);
+
+            if (isSci)
+            {
+                RefreshMedicalScienceView();
+                if (_scienceScrollRect != null)
+                {
+                    Canvas.ForceUpdateCanvases();
+                    _scienceScrollRect.verticalNormalizedPosition = 1f;
+                }
+            }
+        }
+
+        private void UpdateRightModeTabVisuals()
+        {
+            bool isSci = _panelMode == RightPanelMode.Science;
+            if (_tabTriageBtn != null)
+            {
+                _tabTriageBtn.Background.color = !isSci ? TriagePalette.UiAccentTeal : Color.clear;
+                _tabTriageBtn.Label.color = !isSci ? Color.white : TriagePalette.UiTextSecondary;
+                _tabTriageBtn.Label.fontStyle = !isSci ? FontStyles.Bold : FontStyles.Normal;
+            }
+            if (_tabScienceBtn != null)
+            {
+                _tabScienceBtn.Background.color = isSci ? TriagePalette.UiAccentTeal : Color.clear;
+                _tabScienceBtn.Label.color = isSci ? Color.white : TriagePalette.UiTextSecondary;
+                _tabScienceBtn.Label.fontStyle = isSci ? FontStyles.Bold : FontStyles.Normal;
+            }
+        }
+
+        private void RefreshMedicalScienceView()
+        {
+            if (_scienceContentRect == null) return;
+            ClearChildren(_scienceContentRect);
+
+            var part = bodyController != null ? bodyController.SelectedPart : null;
+            bool en = AppLocalization.IsEnglish;
+
+            if (part == null)
+            {
+                // Featured Popular Science Landing Overview
+                var heroCard = CreateRoundedCard("SciHeroCard", _scienceContentRect, TriagePalette.UiAccentTealSoft, TriagePalette.UiAccentTealBorder, usePill: false, withShadow: false);
+                var hVlg = heroCard.AddComponent<VerticalLayoutGroup>();
+                hVlg.padding = new RectOffset(16, 16, 14, 14);
+                hVlg.spacing = 6f;
+                hVlg.childControlWidth = true;
+                hVlg.childControlHeight = true;
+                hVlg.childForceExpandWidth = true;
+                hVlg.childForceExpandHeight = false;
+
+                CreateText("SciHeroTitle", heroCard.transform,
+                    en ? "Interactive Human Science" : "交互式人体医学科普", 20, FontStyles.Bold, TriagePalette.UiAccentTealHover);
+                CreateText("SciHeroDesc", heroCard.transform,
+                    en ? "Tap any 3D body part to explore how it works, daily care habits, myths vs facts, and a quick quiz—or pick a featured organ below."
+                       : "点击左侧任意 3D 部位即可查看生理功能、日常养护、常见误区辟谣与互动小测验；也可从下方热门专题直达。",
+                    14, FontStyles.Normal, TriagePalette.UiTextPrimary);
+
+                var featLbl = CreateText("FeatLbl", _scienceContentRect,
+                    en ? "Featured Organ Guides:" : "热门器官科普专题：", 15, FontStyles.Bold, TriagePalette.UiTextPrimary);
+                SetLayoutElement(featLbl.gameObject, prefH: 24f);
+
+                foreach (string pid in MedicalScienceDatabase.FeaturedTopicPartIds)
+                {
+                    var pInfo = AnatomyDatabase.GetPart(pid);
+                    var sci = MedicalScienceDatabase.GetScienceForPart(pid);
+                    if (pInfo == null || sci == null) continue;
+                    string capturedId = pid;
+                    CreateStyledButton($"SciFeat_{pid}", _scienceContentRect,
+                        $"{pInfo.LocalizedName}  ·  {sci.LocalizedSystem}",
+                        TriagePalette.UiSurface, TriagePalette.UiBorder, TriagePalette.UiTextPrimary,
+                        0f, 48f, () =>
+                        {
+                            bodyController?.SelectPartById(capturedId);
+                            SwitchRightPanelMode(RightPanelMode.Science);
+                        }, flexW: 1f, usePill: false, fontSize: 14, bold: true, alignLeft: true);
+                }
+
+                RebuildParentLayouts(_scienceContentRect);
+                ApplyActiveFontToAllUI();
+                return;
+            }
+
+            if (_lastQuizPartId != part.partId)
+            {
+                _lastQuizPartId = part.partId;
+                _selectedQuizAnswer = -1;
+            }
+
+            var info = MedicalScienceDatabase.GetScienceForPart(part.partId);
+
+            // Header: Part Title + System Badge
+            var titleTmp = CreateText("SciPartTitle", _scienceContentRect, part.LocalizedName, 22, FontStyles.Bold, TriagePalette.UiTextPrimary);
+            SetLayoutElement(titleTmp.gameObject, prefH: 30f);
+
+            var sysRow = CreateHorizontalRow("SciSysRow", _scienceContentRect, 28f, 8f);
+            sysRow.GetComponent<HorizontalLayoutGroup>().childForceExpandWidth = false;
+            var sysBadge = CreateRoundedCard("SciSysBadge", sysRow.transform, TriagePalette.UiAccentTealSoft, TriagePalette.UiAccentTealBorder, usePill: true, withShadow: false);
+            var sbHlg = sysBadge.AddComponent<HorizontalLayoutGroup>();
+            sbHlg.padding = new RectOffset(14, 14, 4, 4);
+            sbHlg.childControlWidth = true;
+            sbHlg.childControlHeight = true;
+            sbHlg.childForceExpandWidth = false;
+            SetLayoutElement(sysBadge, flexW: 0f, prefH: 26f);
+            var sysTxt = CreateText("SysTxt", sysBadge.transform, info.LocalizedSystem, 12, FontStyles.Bold, TriagePalette.UiAccentTealHover);
+            sysTxt.alignment = TextAlignmentOptions.Center;
+            sysTxt.textWrappingMode = TextWrappingModes.NoWrap;
+
+            // Card 1: Fun Fact / Key Metric
+            var factCard = CreateScienceBlockCard(en ? "Did You Know?" : "趣味冷知识", info.LocalizedFunFact,
+                TriagePalette.UiAccentTealSoft, TriagePalette.UiAccentTealBorder, TriagePalette.UiAccentTealHover);
+            factCard.transform.SetParent(_scienceContentRect, false);
+
+            // Card 2: Core Physiological Functions
+            var fnCard = CreateScienceBlockCard(en ? "How It Works" : "核心生理功能", info.LocalizedFunctions,
+                TriagePalette.UiSurface, TriagePalette.UiBorder, TriagePalette.UiAccentTeal);
+            fnCard.transform.SetParent(_scienceContentRect, false);
+
+            // Card 3: Common Conditions
+            var condCard = CreateScienceBlockCard(en ? "Common Conditions" : "常见相关疾病", info.LocalizedConditions,
+                TriagePalette.UiSurfaceTint, TriagePalette.UiDivider, TriagePalette.UiAccentSky);
+            condCard.transform.SetParent(_scienceContentRect, false);
+
+            // Card 4: Daily Care & Prevention
+            var careCard = CreateScienceBlockCard(en ? "Daily Care & Prevention" : "日常科学养护", info.LocalizedDailyCare,
+                TriagePalette.UiSurface, TriagePalette.UiBorder, TriagePalette.UiAccentTeal);
+            careCard.transform.SetParent(_scienceContentRect, false);
+
+            // Card 5: Myth vs. Fact
+            var mythCard = CreateScienceBlockCard(en ? "Myth vs. Fact" : "常见误区辟谣", info.LocalizedMythFact,
+                TriagePalette.UrgencyPromptSoft, new Color(0.85f, 0.47f, 0.02f, 0.40f), TriagePalette.UrgencyPrompt);
+            mythCard.transform.SetParent(_scienceContentRect, false);
+
+            // Card 6: Interactive Micro-Quiz
+            if (info.quiz != null)
+            {
+                var qCard = CreateRoundedCard("SciQuizCard", _scienceContentRect, TriagePalette.UiSurface, TriagePalette.UiAccentTealBorder, usePill: false, withShadow: false);
+                var qVlg = qCard.AddComponent<VerticalLayoutGroup>();
+                qVlg.padding = new RectOffset(14, 14, 12, 12);
+                qVlg.spacing = 8f;
+                qVlg.childControlWidth = true;
+                qVlg.childControlHeight = true;
+                qVlg.childForceExpandWidth = true;
+                qVlg.childForceExpandHeight = false;
+
+                CreateText("QuizTag", qCard.transform, en ? "Quick Health Quiz" : "互动科普小测验", 13, FontStyles.Bold, TriagePalette.UiAccentTeal);
+                CreateText("QuizQ", qCard.transform, info.quiz.LocalizedQuestion, 14, FontStyles.Bold, TriagePalette.UiTextPrimary);
+
+                var opts = info.quiz.LocalizedOptions;
+                for (int i = 0; i < opts.Length; i++)
+                {
+                    int optIdx = i;
+                    bool answered = _selectedQuizAnswer >= 0;
+                    bool isChosen = optIdx == _selectedQuizAnswer;
+                    bool isCorrect = optIdx == info.quiz.correctIndex;
+
+                    Color bg = TriagePalette.UiSurface;
+                    Color border = TriagePalette.UiBorder;
+                    Color txtCol = TriagePalette.UiTextPrimary;
+                    string prefix = $"{(char)('A' + i)}. ";
+
+                    if (answered)
+                    {
+                        if (isCorrect)
+                        {
+                            bg = TriagePalette.UrgencyRoutineSoft;
+                            border = TriagePalette.UiAccentTeal;
+                            txtCol = TriagePalette.UiAccentTealHover;
+                            prefix = AppLocalization.T("[正确] ", "[OK] ");
+                        }
+                        else if (isChosen)
+                        {
+                            bg = TriagePalette.UrgencyEmergencySoft;
+                            border = TriagePalette.UrgencyEmergency;
+                            txtCol = TriagePalette.UrgencyEmergency;
+                            prefix = AppLocalization.T("[错误] ", "[X] ");
+                        }
+                    }
+
+                    CreateStyledButton($"QuizOpt_{i}", qCard.transform, prefix + opts[i],
+                        bg, border, txtCol, 0f, 40f,
+                        () =>
+                        {
+                            _selectedQuizAnswer = optIdx;
+                            RefreshMedicalScienceView();
+                        }, flexW: 1f, usePill: false, fontSize: 13, bold: answered && (isCorrect || isChosen), alignLeft: true);
+                }
+
+                if (_selectedQuizAnswer >= 0)
+                {
+                    bool right = _selectedQuizAnswer == info.quiz.correctIndex;
+                    string statusPrefix = right
+                        ? AppLocalization.T("回答正确！", "Correct! ")
+                        : AppLocalization.T("答错了：", "Not quite: ");
+                    var expTxt = CreateText("QuizExp", qCard.transform, statusPrefix + info.quiz.LocalizedExplanation,
+                        13, FontStyles.Normal, right ? TriagePalette.UiAccentTealHover : TriagePalette.UiTextPrimary);
+                    expTxt.textWrappingMode = TextWrappingModes.Normal;
+                }
+            }
+
+            RebuildParentLayouts(_scienceContentRect);
+            ApplyActiveFontToAllUI();
+        }
+
+        private GameObject CreateScienceBlockCard(string title, string body, Color fill, Color border, Color titleColor)
+        {
+            var card = new GameObject($"SciCard_{title}", typeof(RectTransform));
+            var img = card.AddComponent<UnityEngine.UI.Image>();
+            img.sprite = RuntimeUISprites.RoundedRect;
+            img.type = UnityEngine.UI.Image.Type.Sliced;
+            img.color = fill;
+            if (border.a > 0.01f)
+                AttachCrispBorder(card.transform, border, false);
+
+            var vlg = card.AddComponent<VerticalLayoutGroup>();
+            vlg.padding = new RectOffset(14, 14, 10, 12);
+            vlg.spacing = 6f;
+            vlg.childControlWidth = true;
+            vlg.childControlHeight = true;
+            vlg.childForceExpandWidth = true;
+            vlg.childForceExpandHeight = false;
+
+            CreateText("Heading", card.transform, title, 13, FontStyles.Bold, titleColor);
+            CreateText("Body", card.transform, body, 14, FontStyles.Normal, TriagePalette.UiTextPrimary);
+            return card;
+        }
+
+        // =========================================================================
+        // FINISH TRIAGE -> RESET TO INITIAL MODE
+        // =========================================================================
+        public void FinishTriageAndResetToInitial()
+        {
+            CloseTriageResultModal();
+
+            if (_customSymptomInput != null)
+                _customSymptomInput.text = "";
+            _selectedSymptoms.Clear();
+            _severityLevel = 1;
+            _durationIndex = 0;
+            RefreshSegmentButtons(_severityBtns, _severityLevel);
+            RefreshSegmentButtons(_durationBtns, _durationIndex);
+            _lastResult = null;
+            if (_resultCardRoot != null)
+                _resultCardRoot.SetActive(false);
+
+            bodyController?.ResetToOverview();
+            cameraController?.SetOverviewPreset(10f, 8f);
+            UpdateViewPresetVisuals(0);
+            UpdateLayerFilterVisuals(0);
+
+            SwitchRightPanelMode(RightPanelMode.Triage);
+            if (_triageScrollRect != null)
+            {
+                Canvas.ForceUpdateCanvases();
+                _triageScrollRect.verticalNormalizedPosition = 1f;
+            }
+
+            if (_aiBubble != null && _aiBubble.IsExpanded)
+                _aiBubble.SetExpanded(false);
+            ResetAIChatToWelcome();
+
+            if (_hoverTipText != null)
+                _hoverTipText.text = AppLocalization.T("本次导诊已结束，已恢复初始状态", "Triage finished — reset to initial mode");
+        }
+
+        // =========================================================================
+        // INTERACTIVE 4-STEP ONBOARDING WALKTHROUGH
+        // =========================================================================
+        private void BuildOnboardingGuide()
+        {
+            _onboardingOverlay = new GameObject("OnboardingOverlay", typeof(RectTransform));
+            _onboardingOverlay.transform.SetParent(_rootCanvasRect, false);
+            StretchFull(_onboardingOverlay.GetComponent<RectTransform>());
+            var bg = _onboardingOverlay.AddComponent<UnityEngine.UI.Image>();
+            bg.color = new Color(0.05f, 0.14f, 0.16f, 0.50f);
+
+            var card = CreateRoundedCard("OnboardingCard", _onboardingOverlay.transform, TriagePalette.UiSurface, TriagePalette.UiBorder, usePill: false, withShadow: true);
+            var cRt = card.GetComponent<RectTransform>();
+            cRt.anchorMin = new Vector2(0.5f, 0.5f);
+            cRt.anchorMax = new Vector2(0.5f, 0.5f);
+            cRt.pivot = new Vector2(0.5f, 0.5f);
+            cRt.sizeDelta = new Vector2(640f, 348f);
+
+            // Top row: Step badge + Dots + Skip button
+            var topRow = CreateHorizontalRow("OnboardTopRow", card.transform, 38f, 10f);
+            var trRt = topRow.GetComponent<RectTransform>();
+            trRt.anchorMin = new Vector2(0f, 1f);
+            trRt.anchorMax = new Vector2(1f, 1f);
+            trRt.pivot = new Vector2(0.5f, 1f);
+            trRt.offsetMin = new Vector2(28f, -56f);
+            trRt.offsetMax = new Vector2(-28f, -18f);
+            var trHlg = topRow.GetComponent<HorizontalLayoutGroup>();
+            trHlg.childAlignment = TextAnchor.MiddleLeft;
+            trHlg.childForceExpandHeight = false;
+
+            var badgeGo = CreateRoundedCard("StepBadge", topRow.transform, TriagePalette.UiAccentTealSoft, TriagePalette.UiAccentTealBorder, usePill: true, withShadow: false);
+            SetLayoutElement(badgeGo, prefW: 120f, prefH: 30f);
+            _onboardStepBadge = CreateText("BadgeTxt", badgeGo.transform, "引导 1 / 4", 13, FontStyles.Bold, TriagePalette.UiAccentTealHover);
+            _onboardStepBadge.alignment = TextAlignmentOptions.Center;
+            StretchFull(_onboardStepBadge.GetComponent<RectTransform>());
+
+            for (int i = 0; i < 4; i++)
+            {
+                var dotGo = new GameObject($"Dot_{i}", typeof(RectTransform));
+                dotGo.transform.SetParent(topRow.transform, false);
+                var dotImg = dotGo.AddComponent<UnityEngine.UI.Image>();
+                dotImg.sprite = RuntimeUISprites.Circle;
+                dotImg.raycastTarget = false;
+                SetLayoutElement(dotGo, prefW: 10f, prefH: 10f);
+                _onboardDots[i] = dotImg;
+            }
+
+            var sp = new GameObject("Spacer", typeof(RectTransform));
+            sp.transform.SetParent(topRow.transform, false);
+            SetLayoutElement(sp, flexW: 1f, prefH: 10f);
+
+            var skipBtn = CreateStyledButton("SkipGuideBtn", topRow.transform, "跳过引导",
+                Color.clear, Color.clear, TriagePalette.UiTextMuted, 86f, 34f,
+                () => CloseOnboardingGuide(goToScience: false), fontSize: 13);
+            BindLoc(skipBtn.Label, "跳过引导", "Skip");
+
+            // Body section
+            var body = new GameObject("OnboardBody", typeof(RectTransform));
+            body.transform.SetParent(card.transform, false);
+            var bRt = body.GetComponent<RectTransform>();
+            bRt.anchorMin = Vector2.zero;
+            bRt.anchorMax = Vector2.one;
+            bRt.offsetMin = new Vector2(36f, 88f);
+            bRt.offsetMax = new Vector2(-36f, -74f);
+            var bVlg = body.AddComponent<VerticalLayoutGroup>();
+            bVlg.spacing = 14f;
+            bVlg.childControlWidth = true;
+            bVlg.childControlHeight = true;
+            bVlg.childForceExpandWidth = true;
+            bVlg.childForceExpandHeight = false;
+
+            _onboardTitle = CreateText("OnboardTitle", body.transform, "", 24, FontStyles.Bold, TriagePalette.UiAccentTealHover);
+            _onboardBody = CreateText("OnboardDesc", body.transform, "", 16, FontStyles.Normal, TriagePalette.UiTextPrimary);
+            _onboardBody.lineSpacing = 14f;
+
+            // Divider above footer
+            var div = CreateImage("OnboardDivider", card.transform, TriagePalette.UiDivider);
+            var dRt = div.GetComponent<RectTransform>();
+            dRt.anchorMin = new Vector2(0f, 0f);
+            dRt.anchorMax = new Vector2(1f, 0f);
+            dRt.pivot = new Vector2(0.5f, 0f);
+            dRt.offsetMin = new Vector2(28f, 76f);
+            dRt.offsetMax = new Vector2(-28f, 77.5f);
+
+            // Footer buttons
+            var footRow = CreateHorizontalRow("OnboardFooter", card.transform, 46f, 10f);
+            var fRt = footRow.GetComponent<RectTransform>();
+            fRt.anchorMin = new Vector2(0f, 0f);
+            fRt.anchorMax = new Vector2(1f, 0f);
+            fRt.pivot = new Vector2(0.5f, 0f);
+            fRt.offsetMin = new Vector2(28f, 18f);
+            fRt.offsetMax = new Vector2(-28f, 64f);
+            footRow.GetComponent<HorizontalLayoutGroup>().childAlignment = TextAnchor.MiddleRight;
+
+            _onboardScienceShortcutBtn = CreateStyledButton("OnboardSciBtn", footRow.transform, "先逛医学科普",
+                TriagePalette.UiAccentTealSoft, TriagePalette.UiAccentTealBorder, TriagePalette.UiAccentTealHover,
+                148f, 44f, () => CloseOnboardingGuide(goToScience: true), usePill: true, fontSize: 14, bold: true);
+            BindLoc(_onboardScienceShortcutBtn.Label, "先逛医学科普", "Explore Science");
+
+            var fSp = new GameObject("FootSpacer", typeof(RectTransform));
+            fSp.transform.SetParent(footRow.transform, false);
+            SetLayoutElement(fSp, flexW: 1f, prefH: 10f);
+
+            _onboardPrevBtn = CreateStyledButton("OnboardPrevBtn", footRow.transform, "上一步",
+                TriagePalette.UiSurface, TriagePalette.UiBorder, TriagePalette.UiTextPrimary,
+                104f, 44f, () => UpdateOnboardingStep(_onboardStepIndex - 1), usePill: true, fontSize: 14);
+            BindLoc(_onboardPrevBtn.Label, "上一步", "Back");
+
+            _onboardNextBtn = CreateStyledButton("OnboardNextBtn", footRow.transform, "下一步",
+                TriagePalette.UiAccentTeal, Color.clear, Color.white,
+                128f, 44f, () =>
+                {
+                    if (_onboardStepIndex >= 3)
+                        CloseOnboardingGuide(goToScience: false);
+                    else
+                        UpdateOnboardingStep(_onboardStepIndex + 1);
+                }, usePill: true, fontSize: 15, bold: true);
+
+            _onboardingOverlay.SetActive(false);
+        }
+
+        public void OpenOnboardingGuide(int startStep = 0)
+        {
+            if (_onboardingOverlay == null) return;
+            _onboardingOverlay.SetActive(true);
+            _onboardingOverlay.transform.SetAsLastSibling();
+            UpdateOnboardingStep(Mathf.Clamp(startStep, 0, 3));
+        }
+
+        private void UpdateOnboardingStep(int stepIdx)
+        {
+            _onboardStepIndex = Mathf.Clamp(stepIdx, 0, 3);
+            bool en = AppLocalization.IsEnglish;
+
+            _onboardStepBadge.text = en ? $"Guide {_onboardStepIndex + 1} / 4" : $"引导 {_onboardStepIndex + 1} / 4";
+            for (int i = 0; i < 4; i++)
+            {
+                if (_onboardDots[i] != null)
+                    _onboardDots[i].color = i == _onboardStepIndex ? TriagePalette.UiAccentTeal : TriagePalette.UiBorder;
+            }
+
+            switch (_onboardStepIndex)
+            {
+                case 0:
+                    _onboardTitle.text = en
+                        ? "Welcome to Interactive Anatomy & Smart Triage"
+                        : "欢迎使用《交互式人体科普和智能导诊系统》";
+                    _onboardBody.text = en
+                        ? "•  Dual Mode: Explore 36 clickable 3D organs for Medical Science AND run Smart Triage.\n•  Male & Female Models: Anatomically distinct shells, pelvis, and symptom filters.\n•  Bilingual Support: Switch 中文 / EN live anytime from the top bar."
+                        : "•  双核模式：支持 3D 交互式【医学科普】探索与【智能导诊】科室推荐。\n•  男女双模型：独立建模胸廓、骨盆、子宫/前列腺及对应专属症状。\n•  中英双语：点击右上角「中文 / EN」即可实时无重启切换。";
+                    break;
+                case 1:
+                    _onboardTitle.text = en
+                        ? "Step 2 · 3D Model Controls"
+                        : "第 2 步 · 自由查看 3D 人体模型";
+                    _onboardBody.text = en
+                        ? "•  Rotate & Zoom: Drag to rotate (mouse-aligned), scroll or pinch to zoom.\n•  Layer Dock (Left): Quickly switch Overview / Front / Back or isolate Skin, Skeleton, and Organs.\n•  Top Bar: Toggle Male/Female models or tap Reset anytime."
+                        : "•  旋转缩放：拖动旋转（上下拖动与鼠标同向），滚轮或双指平滑缩放。\n•  左侧控制栏：一键切换总览/正面/背面，或单独查看皮肤、骨骼、深层脏器。\n•  顶部栏：随时切换男女人体模型或重置视角。";
+                    break;
+                case 2:
+                    _onboardTitle.text = en
+                        ? "Step 3 · Exploded Layers & Medical Science"
+                        : "第 3 步 · 分层展开与医学科普";
+                    _onboardBody.text = en
+                        ? "•  Click any body region to smoothly explode its skin, bone, and organ layers.\n•  Switch the right panel to [Medical Science] to read core functions, daily care, myth busters, and take a quick interactive quiz.\n•  Try tapping [Heart] or [Lungs] to preview!"
+                        : "•  点击任意身体部位，皮肤、骨骼与脏器会向外侧清晰分层展开。\n•  切换右侧【医学科普】标签，查看生理功能、日常养护、误区辟谣与互动小测验。\n•  也可点击「热门器官科普专题」直接定位心、肺、脑、肝、胃、肾。";
+                    break;
+                default:
+                    _onboardTitle.text = en
+                        ? "Step 4 · Smart Triage, 3D Map & Reset"
+                        : "第 4 步 · 智能导诊、3D 地图与结束重置";
+                    _onboardBody.text = en
+                        ? "•  Pick symptoms & severity, then tap [Get Department Recommendation] to view the 3D Hospital Map (orange clinic + gold dashed route).\n•  Drag the AI Assistant capsule anytime for science or triage advice.\n•  When done, tap [Finish] to reset the system cleanly for the next user."
+                        : "•  勾选症状与程度后点击「智能分诊」，弹窗展示橘色高亮诊室与金色虚线导航路线。\n•  右下角可拖动 AI 助手支持自定义 DeepSeek 等接口。\n•  导诊完成后点击【结束导诊】，一键清空记录并恢复初始模式。";
+                    break;
+            }
+
+            _onboardPrevBtn.Button.gameObject.SetActive(_onboardStepIndex > 0);
+            _onboardScienceShortcutBtn.Button.gameObject.SetActive(_onboardStepIndex == 3);
+            _onboardNextBtn.Label.text = _onboardStepIndex == 3
+                ? AppLocalization.T("开始体验", "Get Started")
+                : AppLocalization.T("下一步", "Next");
+
+            ApplyActiveFontToAllUI();
+        }
+
+        private void CloseOnboardingGuide(bool goToScience)
+        {
+            if (_onboardingOverlay != null)
+                _onboardingOverlay.SetActive(false);
+
+            bodyController?.ResetToOverview();
+            cameraController?.SetOverviewPreset(10f, 8f);
+            UpdateViewPresetVisuals(0);
+            UpdateLayerFilterVisuals(0);
+            SwitchRightPanelMode(goToScience ? RightPanelMode.Science : RightPanelMode.Triage);
         }
 
         private void OnClickSendChat()

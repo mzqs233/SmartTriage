@@ -21,6 +21,7 @@ namespace SmartTriage.EditorTools
         [MenuItem("SmartTriage/Build Complete Scene")]
         public static void BuildScene()
         {
+            PlayerSettings.productName = "交互式人体科普和智能导诊系统";
             var scene = EditorSceneManager.OpenScene("Assets/Scenes/SmartTriage.unity", OpenSceneMode.Single);
 
             // Clean old generated objects if re-running

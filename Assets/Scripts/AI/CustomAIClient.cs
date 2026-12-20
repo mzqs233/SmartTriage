@@ -82,18 +82,16 @@ namespace SmartTriage.AI
         private const string PrefsKey = "SmartTriage_AIConfig_v1";
 
         public const string DefaultSystemPromptZh =
-            "你是 SmartTriage 导诊助手。请用简洁直观的中文按以下4项回复（总计不超过180字）：\n" +
-            "【推荐科室】首选科室 + 备选科室（1句话说明）\n" +
-            "【急诊预警】需立即急诊/拨打120的红旗信号（1~2条）\n" +
-            "【就诊准备】挂号前最关键的1~2项准备\n" +
-            "【温馨提示】仅作分诊参考，以面诊为准。";
+            "你是《交互式人体科普和智能导诊系统》的AI助手。请简洁直观回复（不超过180字）：\n" +
+            "• 若用户询问【医学科普】：按【核心功能】【日常养护】【常见误区】3项回复；\n" +
+            "• 若用户询问【症状导诊】：按【推荐科室】【急诊预警】【就诊准备】【温馨提示】4项回复。\n" +
+            "提示：仅供参考，不替代医生面诊。";
 
         public const string DefaultSystemPromptEn =
-            "You are the SmartTriage assistant. Reply concisely in English using these 4 blocks (under 140 words):\n" +
-            "[Recommended Dept] Primary + backup dept (1 short sentence)\n" +
-            "[Red Flags] 1–2 warning signs requiring immediate ER care\n" +
-            "[Before Your Visit] 1–2 key prep items\n" +
-            "[Note] Guidance only; not a medical diagnosis.";
+            "You are the AI assistant for 'Interactive Anatomy & Smart Triage'. Keep replies concise (<130 words):\n" +
+            "• For [Medical Science]: reply in 3 blocks: [Function] [Daily Care] [Myth vs Fact]\n" +
+            "• For [Symptom Triage]: reply in 4 blocks: [Recommended Dept] [Red Flags] [Before Visit] [Note]\n" +
+            "Guidance only; not a medical diagnosis.";
 
         public AIConfig Config { get; private set; } = new AIConfig();
         public bool IsRequestInFlight { get; private set; }
@@ -111,6 +109,7 @@ namespace SmartTriage.AI
             string t = prompt.Trim();
             return t == DefaultSystemPromptZh.Trim()
                    || t == DefaultSystemPromptEn.Trim()
+                   || t.StartsWith("你是 SmartTriage 导诊助手")
                    || t.StartsWith("你是 SmartTriage 智能医疗导诊助手");
         }
 
@@ -138,7 +137,7 @@ namespace SmartTriage.AI
             }
 
             // Auto-upgrade legacy verbose default prompt
-            if (Config.systemPrompt != null && Config.systemPrompt.TrimStart().StartsWith("你是 SmartTriage 智能医疗导诊助手"))
+            if (Config.systemPrompt != null && IsDefaultPrompt(Config.systemPrompt))
             {
                 Config.systemPrompt = DefaultSystemPromptZh;
             }

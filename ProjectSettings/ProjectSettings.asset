@@ -13,7 +13,7 @@ PlayerSettings:
   useOnDemandResources: 0
   accelerometerFrequency: 60
   companyName: SmartTriage
-  productName: SmartTriage
+  productName: "\u4EA4\u4E92\u5F0F\u4EBA\u4F53\u79D1\u666E\u548C\u667A\u80FD\u5BFC\u8BCA\u7CFB\u7EDF"
   defaultCursor: {fileID: 0}
   cursorHotspot: {x: 0, y: 0}
   m_SplashScreenBackgroundColor: {r: 0.13725491, g: 0.12156863, b: 0.1254902, a: 1}
