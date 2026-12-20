@@ -129,19 +129,26 @@ namespace SmartTriage.EditorTools
             var builtParts = new List<AnatomyPartController>();
             foreach (var partInfo in AnatomyDatabase.Parts)
             {
-                string objPath = $"Assets/Models/Anatomy/{partInfo.objFileName}.obj";
-                Mesh mesh = LoadMeshFromObj(objPath);
-                if (mesh == null)
+                string malePath = $"Assets/Models/Anatomy/{partInfo.objFileName}.obj";
+                string femalePath = $"Assets/Models/Anatomy/Female/{partInfo.objFileName}.obj";
+                Mesh maleMesh = LoadMeshFromObj(malePath);
+                Mesh femaleMesh = LoadMeshFromObj(femalePath);
+                if (maleMesh == null)
                 {
-                    Debug.LogError($"[SmartTriageSceneBuilder] Missing mesh at {objPath}");
+                    Debug.LogError($"[SmartTriageSceneBuilder] Missing male mesh at {malePath}");
                     continue;
+                }
+                if (femaleMesh == null)
+                {
+                    Debug.LogWarning($"[SmartTriageSceneBuilder] Missing female mesh at {femalePath}, falling back to male mesh.");
+                    femaleMesh = maleMesh;
                 }
 
                 var partGo = new GameObject(partInfo.partId);
                 partGo.transform.SetParent(rigGo.transform, false);
 
                 var mf = partGo.AddComponent<MeshFilter>();
-                mf.sharedMesh = mesh;
+                mf.sharedMesh = maleMesh;
 
                 var mr = partGo.AddComponent<MeshRenderer>();
                 mr.shadowCastingMode = partInfo.layer == AnatomyLayerType.SurfaceSkin
@@ -149,9 +156,10 @@ namespace SmartTriage.EditorTools
                     : ShadowCastingMode.On;
 
                 var mc = partGo.AddComponent<MeshCollider>();
-                mc.sharedMesh = mesh;
+                mc.sharedMesh = maleMesh;
 
                 var ctrl = partGo.AddComponent<AnatomyPartController>();
+                ctrl.SetGenderMeshes(maleMesh, femaleMesh);
                 Material mat = partInfo.layer == AnatomyLayerType.SurfaceSkin ? skinMat : opaqueMat;
                 Color c = ResolveTissueColor(partInfo.visualKind);
                 ctrl.Initialize(partInfo, mat, c);

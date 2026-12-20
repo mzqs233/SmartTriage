@@ -21,17 +21,17 @@ namespace SmartTriage.Cam
         [SerializeField] private AnatomyBodyController bodyController;
         [SerializeField] private LayerMask anatomyLayerMask = ~0;
 
-        private Vector3 _overviewPivot = new Vector3(-0.35f, 0.85f, 0f);
-        private float _overviewDistance = 3.34f;
+        private Vector3 _overviewPivot = new Vector3(0f, 0.87f, 0f);
+        private float _overviewDistance = 3.25f;
         private float _yaw = 10f;
         private float _pitch = 7f;
-        private float _distance = 3.34f;
-        private Vector3 _pivot = new Vector3(-0.35f, 0.85f, 0f);
+        private float _distance = 3.25f;
+        private Vector3 _pivot = new Vector3(0f, 0.87f, 0f);
 
         private float _targetYaw = 10f;
         private float _targetPitch = 7f;
-        private float _targetDistance = 3.34f;
-        private Vector3 _targetPivot = new Vector3(-0.35f, 0.85f, 0f);
+        private float _targetDistance = 3.25f;
+        private Vector3 _targetPivot = new Vector3(0f, 0.87f, 0f);
 
         // Mouse state
         private bool _pointerDownOn3D;
@@ -59,6 +59,8 @@ namespace SmartTriage.Cam
         {
             if (bodyController == null)
                 bodyController = FindAnyObjectByType<AnatomyBodyController>();
+            if (TryGetComponent<Camera>(out var cam))
+                cam.nearClipPlane = 0.05f;
             ApplyCameraTransformImmediate();
         }
 
@@ -162,7 +164,7 @@ namespace SmartTriage.Cam
                     _prevPinchDist = dist;
                     if (Mathf.Abs(pinchDelta) > 0.25f)
                     {
-                        _targetDistance = Mathf.Clamp(_targetDistance - pinchDelta * 0.0042f, 0.45f, 3.65f);
+                        _targetDistance = Mathf.Clamp(_targetDistance - pinchDelta * 0.0042f, 0.45f, 3.85f);
                     }
                 }
 
@@ -228,7 +230,7 @@ namespace SmartTriage.Cam
                 if (Mathf.Abs(scrollY) > 0.01f)
                 {
                     float step = Mathf.Sign(scrollY) * 0.18f;
-                    _targetDistance = Mathf.Clamp(_targetDistance - step, 0.45f, 3.65f);
+                    _targetDistance = Mathf.Clamp(_targetDistance - step, 0.45f, 3.85f);
                 }
             }
 
@@ -354,7 +356,7 @@ namespace SmartTriage.Cam
 
         public void AdjustZoom(float deltaDistance)
         {
-            _targetDistance = Mathf.Clamp(_targetDistance + deltaDistance, 0.45f, 3.65f);
+            _targetDistance = Mathf.Clamp(_targetDistance + deltaDistance, 0.45f, 3.85f);
         }
 
         public void FocusOnRegion(BodyRegionInfo region)
@@ -366,9 +368,8 @@ namespace SmartTriage.Cam
             }
             _targetYaw = region.focusAngles.y;
             _targetPitch = region.focusAngles.x;
-            _targetDistance = region.focusDistance * 1.55f;
-            Vector3 camRight = Quaternion.Euler(0f, _targetYaw, 0f) * Vector3.left;
-            _targetPivot = region.focusPoint + camRight * 0.12f;
+            _targetDistance = Mathf.Clamp(region.focusDistance * 1.48f, 0.55f, 3.85f);
+            _targetPivot = region.focusPoint;
         }
 
         public void SetOverviewPreset(float yawDeg, float pitchDeg)
@@ -376,8 +377,7 @@ namespace SmartTriage.Cam
             _targetYaw = yawDeg;
             _targetPitch = pitchDeg;
             _targetDistance = _overviewDistance;
-            Vector3 camRight = Quaternion.Euler(0f, yawDeg, 0f) * Vector3.left;
-            _targetPivot = new Vector3(0f, 0.85f, 0f) + camRight * 0.35f;
+            _targetPivot = _overviewPivot;
         }
 
         private void SmoothUpdateCamera()
@@ -393,9 +393,15 @@ namespace SmartTriage.Cam
         private void ApplyCameraTransformImmediate()
         {
             Quaternion rot = Quaternion.Euler(_pitch, _yaw, 0f);
+            // Camera sits at +Z looking toward _pivot along -Z; viewer's right is rot * Vector3.left.
+            // Shifting both camera and look-at target slightly toward viewer's right keeps the body centered
+            // inside the left/middle viewport (clear of the 512px right triage drawer) at EVERY orbit angle & zoom.
+            Vector3 viewerRight = rot * Vector3.left;
+            Vector3 screenShift = viewerRight * (_distance * 0.095f);
+            Vector3 shiftedTarget = _pivot + screenShift;
             Vector3 offset = rot * new Vector3(0f, 0f, _distance);
-            transform.position = _pivot + offset;
-            transform.LookAt(_pivot);
+            transform.position = shiftedTarget + offset;
+            transform.LookAt(shiftedTarget);
         }
     }
 }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using SmartTriage.Core;
 using UnityEngine;
 
 namespace SmartTriage.Hospital
@@ -10,54 +11,35 @@ namespace SmartTriage.Hospital
         public string roomId;
         public int floor;              // 1..4
         public string roomNumber;      // e.g. "201室"
+        public string roomNumberEn;    // e.g. "Rm 201"
         public string departmentName;  // e.g. "心血管内科"
+        public string departmentNameEn;// e.g. "Cardiology"
         public string wingZone;        // e.g. "2楼东区"
-        public string routeHint;       // walking guidance from 1F entrance
+        public string wingZoneEn;      // e.g. "2F East Wing"
+        public string routeHint;       // concise arrow walking guidance
+        public string routeHintEn;     // concise EN walking guidance
         public Vector2 localPosXZ;     // room center on floor slab (X: -8..+8, Z: -4.5..+4.5)
         public Vector2 sizeXZ;         // width, depth of room box
         public string[] matchKeywords; // fuzzy match tokens from TriageEngine output
 
-        public string FullLocationLabel => $"{floor}楼 {roomNumber}（{wingZone}）";
+        public string LocalizedRoomNumber => AppLocalization.IsEnglish && !string.IsNullOrEmpty(roomNumberEn) ? roomNumberEn : roomNumber;
+        public string LocalizedDepartmentName => AppLocalization.IsEnglish && !string.IsNullOrEmpty(departmentNameEn) ? departmentNameEn : departmentName;
+        public string LocalizedWingZone => AppLocalization.IsEnglish && !string.IsNullOrEmpty(wingZoneEn) ? wingZoneEn : wingZone;
+        public string LocalizedRouteHint => AppLocalization.IsEnglish && !string.IsNullOrEmpty(routeHintEn) ? routeHintEn : routeHint;
+        public string LocalizedFloorRoom => AppLocalization.IsEnglish ? $"{floor}F · {LocalizedRoomNumber}" : $"{floor}楼 · {roomNumber}";
+        public string FullLocationLabel => AppLocalization.IsEnglish
+            ? $"{floor}F {LocalizedRoomNumber} ({LocalizedWingZone})"
+            : $"{floor}楼 {roomNumber}（{wingZone}）";
     }
 
     /// <summary>
     /// Virtual 4-story outpatient hospital directory mapping every triage department
-    /// to an exact floor, room number, 3D architectural bay, and walking directions.
+    /// to an exact floor, room number, 3D architectural bay, and concise bilingual directions.
     /// </summary>
     public static class HospitalDirectory
     {
         private static List<HospitalRoomInfo> _rooms;
         public static List<HospitalRoomInfo> Rooms => _rooms ??= BuildRooms();
-
-        // Standard 6-room architectural bay layout per floor:
-        // North Wing (Z = +2.85): West (-5.2), Center (0.0), East (+5.2)
-        // South Wing (Z = -2.85): West (-5.2), Center (0.0 -> Lobby/Elevator), East (+5.2)
-        // Let's place 3 bays North (Z = +2.7) and 3 bays South (Z = -2.7), with Elevator core at (0, -0.1) and Corridor along Z = 0!
-        // To keep central elevator shaft clear at (0, 0), the 6 rooms per floor sit cleanly at:
-        //   Back-Left (-5.4, +2.8), Back-Mid (0.0, +2.8), Back-Right (+5.4, +2.8)
-        //   Front-Left (-5.4, -2.8), Front-Right (+5.4, -2.8), Far-East/Side (+2.4, -2.8) -> even cleaner:
-        //   6 symmetric bays on each floor:
-        //   North Row (Z = +2.85): X = -5.4, 0.0, +5.4  (size 4.4 x 2.7)
-        //   South Row (Z = -2.85): X = -5.4, -1.8 (wait: keep X=0 open for Entrance/Atrium!), so:
-        //   Let's make building width 16m (-8..+8), depth 9m (-4.5..+4.5), central corridor Z in [-1.1, +1.1],
-        //   Central Elevator Core at X = 0.0, Z = +3.1 (North-Center) on all 4 floors, and 1F Entrance at X = 0.0, Z = -4.5 (South-Center)!
-        //   Then 6 completely symmetric clinic bays per floor (never blocking elevator or entrance!):
-        //     East-South (+5.2, -2.75), East-Mid (+5.2, +2.75), Center-East (+2.2, -2.75) -> wait let's do 3 West + 3 East:
-        //     X = -5.6 (West), -2.6 (Mid-West), +2.6 (Mid-East), +5.6 (East) -> 4 rooms South + 4 rooms North = up to 8 bays!
-        //     Using 6 clean generous bays per floor:
-        //       Bay 0 (东前): (+5.2, -2.6), size (4.2, 2.8)
-        //       Bay 1 (东后): (+5.2, +2.6), size (4.2, 2.8)
-        //       Bay 2 (中东): (+1.8, +2.6), size (2.4, 2.8) -> wait, let's make all 6 bays identical crisp 3.8 x 2.7m!
-        //       North Row (Z = +2.75): X = -5.4, -1.8, +1.8, +5.4 -> if Elevator is at (0, 0) center? No, put Elevator at (-0.0, +3.1) or West/Center:
-        //       Even cleaner! Elevator Shaft at X = 0.0, Z = 0.0? No, corridor is along Z = 0!
-        //       Put Elevator Shaft at X = -7.2, Z = 0.0 (West Atrium Core) or X = 0.0, Z = +2.75 (North-Center Core)!
-        //       With Elevator Core at (0.0, +2.8) and 1F Main Entrance at (0.0, -4.4):
-        //         Bay A (东一): (+5.3, -2.7), 3.8 x 2.6
-        //         Bay B (东二): (+5.3, +2.7), 3.8 x 2.6
-        //         Bay C (中东): (+2.1, -2.7), 2.4 x 2.6 -> make building width 17m (-8.5..+8.5):
-        //           South Row (Z = -2.75): X = +5.6 (A), +2.2 (C), -2.2 (D), -5.6 (F) — gap at X=0 is 2.0m wide Entrance Hall!
-        //           North Row (Z = +2.75): X = +5.6 (B), -5.6 (E) — center X in [-2.0, +2.0] is Glass Elevator & Escalator Atrium!
-        //       All 6 bays are spacious (3.0 x 2.6m), 100% symmetric, zero overlap with Entrance (0, -4.4) or Elevator (0, +2.75)!
 
         public static readonly Vector2 MainEntranceXZ = new Vector2(0f, -4.4f);
         public static readonly Vector2 ElevatorCoreXZ = new Vector2(0f, 2.6f);
@@ -72,216 +54,259 @@ namespace SmartTriage.Hospital
                 // ================= 1F：急诊与综合大厅 =================
                 new HospitalRoomInfo
                 {
-                    roomId = "101", floor = 1, roomNumber = "101室",
-                    departmentName = "急诊科（胸痛/卒中中心）", wingZone = "1楼东翼急诊区",
-                    routeHint = "进入1楼门诊大厅后立即右转，沿急诊绿色通道直行约15米即达101室（急诊抢救区）。",
+                    roomId = "101", floor = 1, roomNumber = "101室", roomNumberEn = "Rm 101",
+                    departmentName = "急诊科（胸痛/卒中中心）", departmentNameEn = "Emergency (Chest Pain / Stroke)",
+                    wingZone = "1楼东翼急诊区", wingZoneEn = "1F East ER Wing",
+                    routeHint = "1F大厅 → 右转绿色通道直行15m → 101室",
+                    routeHintEn = "1F Lobby → Right (ER Green Lane) 15m → Rm 101",
                     localPosXZ = new Vector2(5.6f, -2.7f), sizeXZ = szWide,
-                    matchKeywords = new[] { "急诊科", "胸痛中心", "卒中中心", "急诊" }
+                    matchKeywords = new[] { "急诊科", "胸痛中心", "卒中中心", "急诊", "Emergency", "ER" }
                 },
                 new HospitalRoomInfo
                 {
-                    roomId = "102", floor = 1, roomNumber = "102室",
-                    departmentName = "急诊外科 / 急诊骨科", wingZone = "1楼东翼急诊外科区",
-                    routeHint = "进入1楼大厅右转沿东侧走廊直行至东区后侧，即达102室急诊外科。",
+                    roomId = "102", floor = 1, roomNumber = "102室", roomNumberEn = "Rm 102",
+                    departmentName = "急诊外科 / 急诊骨科", departmentNameEn = "Surgical ER / Ortho ER",
+                    wingZone = "1楼东翼急诊外科区", wingZoneEn = "1F East Surgical ER",
+                    routeHint = "1F大厅 → 右转至东侧后区 → 102室",
+                    routeHintEn = "1F Lobby → Right to East Rear → Rm 102",
                     localPosXZ = new Vector2(5.6f, 2.7f), sizeXZ = szWide,
-                    matchKeywords = new[] { "急诊外科", "急诊骨科" }
+                    matchKeywords = new[] { "急诊外科", "急诊骨科", "Surgical ER", "Orthopedic ER", "Ortho ER" }
                 },
                 new HospitalRoomInfo
                 {
-                    roomId = "103", floor = 1, roomNumber = "103室",
-                    departmentName = "急诊内科", wingZone = "1楼中东急诊区",
-                    routeHint = "进入1楼门诊大厅向右侧步行约8米即达103室急诊内科。",
+                    roomId = "103", floor = 1, roomNumber = "103室", roomNumberEn = "Rm 103",
+                    departmentName = "急诊内科", departmentNameEn = "Internal Medicine ER",
+                    wingZone = "1楼中东急诊区", wingZoneEn = "1F Mid-East ER",
+                    routeHint = "1F大厅 → 右行8m → 103室",
+                    routeHintEn = "1F Lobby → Right 8m → Rm 103",
                     localPosXZ = new Vector2(2.3f, -2.7f), sizeXZ = szMid,
-                    matchKeywords = new[] { "急诊内科" }
+                    matchKeywords = new[] { "急诊内科", "Internal Medicine ER" }
                 },
                 new HospitalRoomInfo
                 {
-                    roomId = "105", floor = 1, roomNumber = "105室",
-                    departmentName = "发热门诊 / 感染科（肝病门诊）", wingZone = "1楼西翼独立诊区",
-                    routeHint = "进入1楼大厅左转沿西侧通道直行至西北独立区，即达105室。",
+                    roomId = "105", floor = 1, roomNumber = "105室", roomNumberEn = "Rm 105",
+                    departmentName = "发热门诊 / 感染科（肝病门诊）", departmentNameEn = "Fever / Infectious Disease",
+                    wingZone = "1楼西翼独立诊区", wingZoneEn = "1F West Isolation Wing",
+                    routeHint = "1F大厅 → 左转至西北独立区 → 105室",
+                    routeHintEn = "1F Lobby → Left to NW Wing → Rm 105",
                     localPosXZ = new Vector2(-5.6f, 2.7f), sizeXZ = szWide,
-                    matchKeywords = new[] { "发热门诊", "感染科", "肝病" }
+                    matchKeywords = new[] { "发热门诊", "感染科", "肝病", "Fever", "Infectious", "Hepatology" }
                 },
                 new HospitalRoomInfo
                 {
-                    roomId = "106", floor = 1, roomNumber = "106室",
-                    departmentName = "全科医学科 / 导医分诊台", wingZone = "1楼中西大厅",
-                    routeHint = "进入1楼门诊大厅左侧即达106室全科医学科与导医台。",
+                    roomId = "106", floor = 1, roomNumber = "106室", roomNumberEn = "Rm 106",
+                    departmentName = "全科医学科 / 导医分诊台", departmentNameEn = "General Medicine / Triage",
+                    wingZone = "1楼中西大厅", wingZoneEn = "1F Mid-West Lobby",
+                    routeHint = "1F大厅 → 左侧服务台旁 → 106室",
+                    routeHintEn = "1F Lobby → Left beside Reception → Rm 106",
                     localPosXZ = new Vector2(-2.3f, -2.7f), sizeXZ = szMid,
-                    matchKeywords = new[] { "全科", "导医" }
+                    matchKeywords = new[] { "全科", "导医", "General Medicine", "Triage" }
                 },
                 new HospitalRoomInfo
                 {
-                    roomId = "108", floor = 1, roomNumber = "108室",
-                    departmentName = "康复医学科 / 疼痛科", wingZone = "1楼西南康复区",
-                    routeHint = "进入1楼大厅左转前行约18米，西南侧即达108室康复与疼痛门诊。",
+                    roomId = "108", floor = 1, roomNumber = "108室", roomNumberEn = "Rm 108",
+                    departmentName = "康复医学科 / 疼痛科", departmentNameEn = "Rehabilitation / Pain Clinic",
+                    wingZone = "1楼西南康复区", wingZoneEn = "1F SW Rehab Wing",
+                    routeHint = "1F大厅 → 左转直行18m（西南角）→ 108室",
+                    routeHintEn = "1F Lobby → Left 18m (SW Corner) → Rm 108",
                     localPosXZ = new Vector2(-5.6f, -2.7f), sizeXZ = szWide,
-                    matchKeywords = new[] { "康复", "疼痛科" }
+                    matchKeywords = new[] { "康复", "疼痛科", "Rehab", "Pain" }
                 },
 
                 // ================= 2F：内科诊疗中心 =================
                 new HospitalRoomInfo
                 {
-                    roomId = "201", floor = 2, roomNumber = "201室",
-                    departmentName = "心血管内科", wingZone = "2楼东区",
-                    routeHint = "从1楼大厅乘中央电梯至2楼，出电梯向右前方步行约16米即达201室心血管内科。",
+                    roomId = "201", floor = 2, roomNumber = "201室", roomNumberEn = "Rm 201",
+                    departmentName = "心血管内科", departmentNameEn = "Cardiology",
+                    wingZone = "2楼东区", wingZoneEn = "2F East Wing",
+                    routeHint = "1F大厅 → 中央电梯至2F → 右前方16m → 201室",
+                    routeHintEn = "1F Lobby → Central Elevator to 2F → Right 16m → Rm 201",
                     localPosXZ = new Vector2(5.6f, -2.7f), sizeXZ = szWide,
-                    matchKeywords = new[] { "心血管", "高血压" }
+                    matchKeywords = new[] { "心血管", "高血压", "Cardiology", "Hypertension" }
                 },
                 new HospitalRoomInfo
                 {
-                    roomId = "202", floor = 2, roomNumber = "202室",
-                    departmentName = "呼吸与危重症医学科", wingZone = "2楼东北区",
-                    routeHint = "乘中央电梯至2楼，出电梯右转沿北侧走廊前行约15米即达202室呼吸内科。",
+                    roomId = "202", floor = 2, roomNumber = "202室", roomNumberEn = "Rm 202",
+                    departmentName = "呼吸与危重症医学科", departmentNameEn = "Pulmonology",
+                    wingZone = "2楼东北区", wingZoneEn = "2F NE Wing",
+                    routeHint = "1F大厅 → 中央电梯至2F → 右转北廊15m → 202室",
+                    routeHintEn = "1F Lobby → Elevator to 2F → Right, N Hall 15m → Rm 202",
                     localPosXZ = new Vector2(5.6f, 2.7f), sizeXZ = szWide,
-                    matchKeywords = new[] { "呼吸" }
+                    matchKeywords = new[] { "呼吸", "Pulmonology" }
                 },
                 new HospitalRoomInfo
                 {
-                    roomId = "203", floor = 2, roomNumber = "203室",
-                    departmentName = "消化内科 / 肠道门诊", wingZone = "2楼中东区",
-                    routeHint = "乘中央电梯至2楼，出电梯向南侧偏东步行约8米即达203室消化内科。",
+                    roomId = "203", floor = 2, roomNumber = "203室", roomNumberEn = "Rm 203",
+                    departmentName = "消化内科 / 肠道门诊", departmentNameEn = "Gastroenterology",
+                    wingZone = "2楼中东区", wingZoneEn = "2F Mid-East Wing",
+                    routeHint = "1F大厅 → 中央电梯至2F → 南偏东8m → 203室",
+                    routeHintEn = "1F Lobby → Elevator to 2F → SE 8m → Rm 203",
                     localPosXZ = new Vector2(2.3f, -2.7f), sizeXZ = szMid,
-                    matchKeywords = new[] { "消化", "肠道" }
+                    matchKeywords = new[] { "消化", "肠道", "Gastroenterology", "GI / Enteric" }
                 },
                 new HospitalRoomInfo
                 {
-                    roomId = "205", floor = 2, roomNumber = "205室",
-                    departmentName = "神经内科", wingZone = "2楼中西区",
-                    routeHint = "乘中央电梯至2楼，出电梯向南侧偏西步行约8米即达205室神经内科。",
+                    roomId = "205", floor = 2, roomNumber = "205室", roomNumberEn = "Rm 205",
+                    departmentName = "神经内科", departmentNameEn = "Neurology",
+                    wingZone = "2楼中西区", wingZoneEn = "2F Mid-West Wing",
+                    routeHint = "1F大厅 → 中央电梯至2F → 南偏西8m → 205室",
+                    routeHintEn = "1F Lobby → Elevator to 2F → SW 8m → Rm 205",
                     localPosXZ = new Vector2(-2.3f, -2.7f), sizeXZ = szMid,
-                    matchKeywords = new[] { "神经内科" }
+                    matchKeywords = new[] { "神经内科", "Neurology" }
                 },
                 new HospitalRoomInfo
                 {
-                    roomId = "206", floor = 2, roomNumber = "206室",
-                    departmentName = "肾内科", wingZone = "2楼西南区",
-                    routeHint = "乘中央电梯至2楼，出电梯左转沿南侧走廊前行约16米即达206室肾内科。",
+                    roomId = "206", floor = 2, roomNumber = "206室", roomNumberEn = "Rm 206",
+                    departmentName = "肾内科", departmentNameEn = "Nephrology",
+                    wingZone = "2楼西南区", wingZoneEn = "2F SW Wing",
+                    routeHint = "1F大厅 → 中央电梯至2F → 左转南廊16m → 206室",
+                    routeHintEn = "1F Lobby → Elevator to 2F → Left, S Hall 16m → Rm 206",
                     localPosXZ = new Vector2(-5.6f, -2.7f), sizeXZ = szWide,
-                    matchKeywords = new[] { "肾内科" }
+                    matchKeywords = new[] { "肾内科", "Nephrology" }
                 },
                 new HospitalRoomInfo
                 {
-                    roomId = "208", floor = 2, roomNumber = "208室",
-                    departmentName = "内分泌科 / 风湿免疫科", wingZone = "2楼西北区",
-                    routeHint = "乘中央电梯至2楼，出电梯左转沿北侧走廊前行约15米即达208室。",
+                    roomId = "208", floor = 2, roomNumber = "208室", roomNumberEn = "Rm 208",
+                    departmentName = "内分泌科 / 风湿免疫科", departmentNameEn = "Endocrinology / Rheumatology",
+                    wingZone = "2楼西北区", wingZoneEn = "2F NW Wing",
+                    routeHint = "1F大厅 → 中央电梯至2F → 左转北廊15m → 208室",
+                    routeHintEn = "1F Lobby → Elevator to 2F → Left, N Hall 15m → Rm 208",
                     localPosXZ = new Vector2(-5.6f, 2.7f), sizeXZ = szWide,
-                    matchKeywords = new[] { "内分泌", "风湿", "免疫" }
+                    matchKeywords = new[] { "内分泌", "风湿", "免疫", "Endocrinology", "Rheumatology" }
                 },
 
                 // ================= 3F：外科与骨科中心 =================
                 new HospitalRoomInfo
                 {
-                    roomId = "301", floor = 3, roomNumber = "301室",
-                    departmentName = "胸外科 / 心脏外科", wingZone = "3楼东区",
-                    routeHint = "乘中央电梯至3楼，出电梯右转至东南区即达301室胸心外科。",
+                    roomId = "301", floor = 3, roomNumber = "301室", roomNumberEn = "Rm 301",
+                    departmentName = "胸外科 / 心脏外科", departmentNameEn = "Thoracic / Cardiac Surgery",
+                    wingZone = "3楼东区", wingZoneEn = "3F East Wing",
+                    routeHint = "1F大厅 → 中央电梯至3F → 右转东南区 → 301室",
+                    routeHintEn = "1F Lobby → Elevator to 3F → Right, SE Wing → Rm 301",
                     localPosXZ = new Vector2(5.6f, -2.7f), sizeXZ = szWide,
-                    matchKeywords = new[] { "胸外科", "心脏外科", "心外科" }
+                    matchKeywords = new[] { "胸外科", "心脏外科", "心外科", "Thoracic", "Cardiac Surgery" }
                 },
                 new HospitalRoomInfo
                 {
-                    roomId = "302", floor = 3, roomNumber = "302室",
-                    departmentName = "肝胆外科", wingZone = "3楼东北区",
-                    routeHint = "乘中央电梯至3楼，出电梯右转沿北侧走廊前行即达302室肝胆外科。",
+                    roomId = "302", floor = 3, roomNumber = "302室", roomNumberEn = "Rm 302",
+                    departmentName = "肝胆外科", departmentNameEn = "Hepatobiliary Surgery",
+                    wingZone = "3楼东北区", wingZoneEn = "3F NE Wing",
+                    routeHint = "1F大厅 → 中央电梯至3F → 右转北廊 → 302室",
+                    routeHintEn = "1F Lobby → Elevator to 3F → Right, N Hall → Rm 302",
                     localPosXZ = new Vector2(5.6f, 2.7f), sizeXZ = szWide,
-                    matchKeywords = new[] { "肝胆" }
+                    matchKeywords = new[] { "肝胆", "Hepatobiliary" }
                 },
                 new HospitalRoomInfo
                 {
-                    roomId = "303", floor = 3, roomNumber = "303室",
-                    departmentName = "普通外科（胃肠/乳腺/疝外科）", wingZone = "3楼中东区",
-                    routeHint = "乘中央电梯至3楼，出电梯南行偏东即达303室普通外科与胃肠/乳腺专病诊室。",
+                    roomId = "303", floor = 3, roomNumber = "303室", roomNumberEn = "Rm 303",
+                    departmentName = "普通外科（胃肠/乳腺/疝外科）", departmentNameEn = "General Surgery (GI / Breast)",
+                    wingZone = "3楼中东区", wingZoneEn = "3F Mid-East Wing",
+                    routeHint = "1F大厅 → 中央电梯至3F → 南偏东8m → 303室",
+                    routeHintEn = "1F Lobby → Elevator to 3F → SE 8m → Rm 303",
                     localPosXZ = new Vector2(2.3f, -2.7f), sizeXZ = szMid,
-                    matchKeywords = new[] { "普外科", "普通外科", "胃肠", "乳腺", "疝", "肛肠" }
+                    matchKeywords = new[] { "普外科", "普通外科", "胃肠", "乳腺", "疝", "肛肠", "General Surgery", "Breast", "GI Surgery", "Proctology" }
                 },
                 new HospitalRoomInfo
                 {
-                    roomId = "305", floor = 3, roomNumber = "305室",
-                    departmentName = "骨科（脊柱/关节/创伤/手足外科）", wingZone = "3楼中西区",
-                    routeHint = "乘中央电梯至3楼，出电梯南行偏西即达305室骨科诊疗中心。",
+                    roomId = "305", floor = 3, roomNumber = "305室", roomNumberEn = "Rm 305",
+                    departmentName = "骨科（脊柱/关节/创伤/手足外科）", departmentNameEn = "Orthopedics (Spine / Joint / Trauma)",
+                    wingZone = "3楼中西区", wingZoneEn = "3F Mid-West Wing",
+                    routeHint = "1F大厅 → 中央电梯至3F → 南偏西8m → 305室",
+                    routeHintEn = "1F Lobby → Elevator to 3F → SW 8m → Rm 305",
                     localPosXZ = new Vector2(-2.3f, -2.7f), sizeXZ = szMid,
-                    matchKeywords = new[] { "骨科", "脊柱", "关节", "创伤", "手外科", "足踝" }
+                    matchKeywords = new[] { "骨科", "脊柱", "关节", "创伤", "手外科", "足踝", "Orthopedics", "Spine", "Joint", "Hand", "Foot" }
                 },
                 new HospitalRoomInfo
                 {
-                    roomId = "306", floor = 3, roomNumber = "306室",
-                    departmentName = "运动医学科", wingZone = "3楼西南区",
-                    routeHint = "乘中央电梯至3楼，出电梯左转沿南侧走廊前行约16米即达306室运动医学科。",
+                    roomId = "306", floor = 3, roomNumber = "306室", roomNumberEn = "Rm 306",
+                    departmentName = "运动医学科", departmentNameEn = "Sports Medicine",
+                    wingZone = "3楼西南区", wingZoneEn = "3F SW Wing",
+                    routeHint = "1F大厅 → 中央电梯至3F → 左转南廊16m → 306室",
+                    routeHintEn = "1F Lobby → Elevator to 3F → Left, S Hall 16m → Rm 306",
                     localPosXZ = new Vector2(-5.6f, -2.7f), sizeXZ = szWide,
-                    matchKeywords = new[] { "运动医学" }
+                    matchKeywords = new[] { "运动医学", "Sports Medicine" }
                 },
                 new HospitalRoomInfo
                 {
-                    roomId = "308", floor = 3, roomNumber = "308室",
-                    departmentName = "泌尿外科 / 血管外科 / 神经外科", wingZone = "3楼西北区",
-                    routeHint = "乘中央电梯至3楼，出电梯左转沿北侧走廊前行约15米即达308室。",
+                    roomId = "308", floor = 3, roomNumber = "308室", roomNumberEn = "Rm 308",
+                    departmentName = "泌尿外科 / 血管外科 / 神经外科", departmentNameEn = "Urology / Vascular / Neurosurgery",
+                    wingZone = "3楼西北区", wingZoneEn = "3F NW Wing",
+                    routeHint = "1F大厅 → 中央电梯至3F → 左转北廊15m → 308室",
+                    routeHintEn = "1F Lobby → Elevator to 3F → Left, N Hall 15m → Rm 308",
                     localPosXZ = new Vector2(-5.6f, 2.7f), sizeXZ = szWide,
-                    matchKeywords = new[] { "泌尿", "血管外科", "神经外科" }
+                    matchKeywords = new[] { "泌尿", "血管外科", "神经外科", "Urology", "Vascular", "Neurosurgery" }
                 },
 
                 // ================= 4F：五官、皮肤与专科中心 =================
                 new HospitalRoomInfo
                 {
-                    roomId = "401", floor = 4, roomNumber = "401室",
-                    departmentName = "眼科", wingZone = "4楼东区",
-                    routeHint = "乘中央电梯至4楼，出电梯右转至东南区即达401室眼科中心。",
+                    roomId = "401", floor = 4, roomNumber = "401室", roomNumberEn = "Rm 401",
+                    departmentName = "眼科", departmentNameEn = "Ophthalmology",
+                    wingZone = "4楼东区", wingZoneEn = "4F East Wing",
+                    routeHint = "1F大厅 → 中央电梯至4F → 右转东南区 → 401室",
+                    routeHintEn = "1F Lobby → Elevator to 4F → Right, SE Wing → Rm 401",
                     localPosXZ = new Vector2(5.6f, -2.7f), sizeXZ = szWide,
-                    matchKeywords = new[] { "眼科" }
+                    matchKeywords = new[] { "眼科", "Ophthalmology" }
                 },
                 new HospitalRoomInfo
                 {
-                    roomId = "402", floor = 4, roomNumber = "402室",
-                    departmentName = "耳鼻咽喉头颈外科", wingZone = "4楼东北区",
-                    routeHint = "乘中央电梯至4楼，出电梯右转沿北侧走廊前行即达402室耳鼻咽喉头颈外科。",
+                    roomId = "402", floor = 4, roomNumber = "402室", roomNumberEn = "Rm 402",
+                    departmentName = "耳鼻咽喉头颈外科", departmentNameEn = "ENT / Head & Neck",
+                    wingZone = "4楼东北区", wingZoneEn = "4F NE Wing",
+                    routeHint = "1F大厅 → 中央电梯至4F → 右转北廊 → 402室",
+                    routeHintEn = "1F Lobby → Elevator to 4F → Right, N Hall → Rm 402",
                     localPosXZ = new Vector2(5.6f, 2.7f), sizeXZ = szWide,
-                    matchKeywords = new[] { "耳鼻咽喉", "头颈", "甲状腺" }
+                    matchKeywords = new[] { "耳鼻咽喉", "头颈", "甲状腺", "ENT", "Thyroid" }
                 },
                 new HospitalRoomInfo
                 {
-                    roomId = "403", floor = 4, roomNumber = "403室",
-                    departmentName = "口腔科 / 口腔颌面外科", wingZone = "4楼中东区",
-                    routeHint = "乘中央电梯至4楼，出电梯南行偏东即达403室口腔诊疗中心。",
+                    roomId = "403", floor = 4, roomNumber = "403室", roomNumberEn = "Rm 403",
+                    departmentName = "口腔科 / 口腔颌面外科", departmentNameEn = "Dentistry / Oral Surgery",
+                    wingZone = "4楼中东区", wingZoneEn = "4F Mid-East Wing",
+                    routeHint = "1F大厅 → 中央电梯至4F → 南偏东8m → 403室",
+                    routeHintEn = "1F Lobby → Elevator to 4F → SE 8m → Rm 403",
                     localPosXZ = new Vector2(2.3f, -2.7f), sizeXZ = szMid,
-                    matchKeywords = new[] { "口腔" }
+                    matchKeywords = new[] { "口腔", "Dentistry", "Oral" }
                 },
                 new HospitalRoomInfo
                 {
-                    roomId = "405", floor = 4, roomNumber = "405室",
-                    departmentName = "皮肤科 / 变态反应科", wingZone = "4楼中西区",
-                    routeHint = "乘中央电梯至4楼，出电梯南行偏西即达405室皮肤与过敏专科。",
+                    roomId = "405", floor = 4, roomNumber = "405室", roomNumberEn = "Rm 405",
+                    departmentName = "皮肤科 / 变态反应科", departmentNameEn = "Dermatology / Allergy",
+                    wingZone = "4楼中西区", wingZoneEn = "4F Mid-West Wing",
+                    routeHint = "1F大厅 → 中央电梯至4F → 南偏西8m → 405室",
+                    routeHintEn = "1F Lobby → Elevator to 4F → SW 8m → Rm 405",
                     localPosXZ = new Vector2(-2.3f, -2.7f), sizeXZ = szMid,
-                    matchKeywords = new[] { "皮肤", "变态反应", "整形" }
+                    matchKeywords = new[] { "皮肤", "变态反应", "整形", "Dermatology", "Allergy", "Plastic" }
                 },
                 new HospitalRoomInfo
                 {
-                    roomId = "406", floor = 4, roomNumber = "406室",
-                    departmentName = "妇科 / 男科中心", wingZone = "4楼西南区",
-                    routeHint = "乘中央电梯至4楼，出电梯左转沿南侧走廊前行即达406室。",
+                    roomId = "406", floor = 4, roomNumber = "406室", roomNumberEn = "Rm 406",
+                    departmentName = "妇科 / 男科中心", departmentNameEn = "Gynecology / Andrology",
+                    wingZone = "4楼西南区", wingZoneEn = "4F SW Wing",
+                    routeHint = "1F大厅 → 中央电梯至4F → 左转南廊 → 406室",
+                    routeHintEn = "1F Lobby → Elevator to 4F → Left, S Hall → Rm 406",
                     localPosXZ = new Vector2(-5.6f, -2.7f), sizeXZ = szWide,
-                    matchKeywords = new[] { "妇科", "妇产", "男科" }
+                    matchKeywords = new[] { "妇科", "妇产", "男科", "Gynecology", "OB/GYN", "Andrology" }
                 },
                 new HospitalRoomInfo
                 {
-                    roomId = "408", floor = 4, roomNumber = "408室",
-                    departmentName = "精神心理科 / 血液内科", wingZone = "4楼西北区",
-                    routeHint = "乘中央电梯至4楼，出电梯左转沿北侧走廊前行即达408室。",
+                    roomId = "408", floor = 4, roomNumber = "408室", roomNumberEn = "Rm 408",
+                    departmentName = "精神心理科 / 血液内科", departmentNameEn = "Psychiatry / Hematology",
+                    wingZone = "4楼西北区", wingZoneEn = "4F NW Wing",
+                    routeHint = "1F大厅 → 中央电梯至4F → 左转北廊 → 408室",
+                    routeHintEn = "1F Lobby → Elevator to 4F → Left, N Hall → Rm 408",
                     localPosXZ = new Vector2(-5.6f, 2.7f), sizeXZ = szWide,
-                    matchKeywords = new[] { "精神", "心理", "血液" }
+                    matchKeywords = new[] { "精神", "心理", "血液", "Psychiatry", "Hematology" }
                 }
             };
         }
 
-        /// <summary>
-        /// Resolves any TriageEngine department string (including compound emergency labels) to its exact HospitalRoomInfo.
-        /// </summary>
         public static HospitalRoomInfo FindRoomForDepartment(string departmentQuery)
         {
             if (string.IsNullOrWhiteSpace(departmentQuery))
                 return Rooms.Find(r => r.roomId == "106") ?? Rooms[0];
 
             string q = departmentQuery.Trim();
-
-            // Prioritize specific matches (longer keywords first so "急诊外科" beats "急诊", "神经外科" beats "外科")
             HospitalRoomInfo best = null;
             int bestScore = -1;
 
@@ -294,7 +319,6 @@ namespace SmartTriage.Hospital
                     if (q.Contains(kw, StringComparison.OrdinalIgnoreCase))
                     {
                         int score = kw.Length * 10;
-                        // Bonus if keyword matches at start of query (primary dept in "A / B")
                         int idx = q.IndexOf(kw, StringComparison.OrdinalIgnoreCase);
                         if (idx == 0) score += 20;
                         else if (idx < 5) score += 8;

@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Text;
+using SmartTriage.Core;
 using UnityEngine;
 using UnityEngine.Networking;
 
@@ -13,12 +14,7 @@ namespace SmartTriage.AI
         public string endpointUrl = "https://api.deepseek.com/chat/completions";
         public string apiKey = "";
         public string modelName = "deepseek-chat";
-        public string systemPrompt =
-            "你是 SmartTriage 智能医疗导诊助手。请根据患者提供的身体部位、精细解剖位置和症状描述，用温和、清晰、有条理的中文给出分诊建议：\n" +
-            "1. 建议优先挂号的医院科室及原因；\n" +
-            "2. 需重点警惕的危险信号（如出现则立即急诊或拨打120）；\n" +
-            "3. 就诊前准备与挂号后可能需要配合的常规检查提示。\n" +
-            "注意：你的建议仅作导诊分流参考，不能替代执业医师的面对面诊断。";
+        public string systemPrompt = CustomAIClient.DefaultSystemPromptZh;
         public float temperature = 0.4f;
     }
 
@@ -47,9 +43,6 @@ namespace SmartTriage.AI
         public bool stream = false;
     }
 
-    /// <summary>
-    /// Reasoning models (e.g. deepseek-reasoner) do not support sampling parameters like temperature.
-    /// </summary>
     [Serializable]
     public class ReasoningCompletionRequest
     {
@@ -82,12 +75,25 @@ namespace SmartTriage.AI
     }
 
     /// <summary>
-    /// OpenAI / DeepSeek Chat Completions API client with local persistence & offline fallback.
-    /// Matches https://api-docs.deepseek.com/zh-cn/api/create-chat-completion/
+    /// OpenAI / DeepSeek Chat Completions API client with concise bilingual triage templates and offline fallback.
     /// </summary>
     public class CustomAIClient : MonoBehaviour
     {
         private const string PrefsKey = "SmartTriage_AIConfig_v1";
+
+        public const string DefaultSystemPromptZh =
+            "你是 SmartTriage 导诊助手。请用简洁直观的中文按以下4项回复（总计不超过180字）：\n" +
+            "【推荐科室】首选科室 + 备选科室（1句话说明）\n" +
+            "【急诊预警】需立即急诊/拨打120的红旗信号（1~2条）\n" +
+            "【就诊准备】挂号前最关键的1~2项准备\n" +
+            "【温馨提示】仅作分诊参考，以面诊为准。";
+
+        public const string DefaultSystemPromptEn =
+            "You are the SmartTriage assistant. Reply concisely in English using these 4 blocks (under 140 words):\n" +
+            "[Recommended Dept] Primary + backup dept (1 short sentence)\n" +
+            "[Red Flags] 1–2 warning signs requiring immediate ER care\n" +
+            "[Before Your Visit] 1–2 key prep items\n" +
+            "[Note] Guidance only; not a medical diagnosis.";
 
         public AIConfig Config { get; private set; } = new AIConfig();
         public bool IsRequestInFlight { get; private set; }
@@ -97,6 +103,22 @@ namespace SmartTriage.AI
         private void Awake()
         {
             LoadConfig();
+        }
+
+        public static bool IsDefaultPrompt(string prompt)
+        {
+            if (string.IsNullOrWhiteSpace(prompt)) return true;
+            string t = prompt.Trim();
+            return t == DefaultSystemPromptZh.Trim()
+                   || t == DefaultSystemPromptEn.Trim()
+                   || t.StartsWith("你是 SmartTriage 智能医疗导诊助手");
+        }
+
+        public string GetEffectiveSystemPrompt()
+        {
+            if (IsDefaultPrompt(Config.systemPrompt))
+                return AppLocalization.IsEnglish ? DefaultSystemPromptEn : DefaultSystemPromptZh;
+            return Config.systemPrompt.Trim();
         }
 
         public void LoadConfig()
@@ -114,6 +136,12 @@ namespace SmartTriage.AI
                     Config = new AIConfig();
                 }
             }
+
+            // Auto-upgrade legacy verbose default prompt
+            if (Config.systemPrompt != null && Config.systemPrompt.TrimStart().StartsWith("你是 SmartTriage 智能医疗导诊助手"))
+            {
+                Config.systemPrompt = DefaultSystemPromptZh;
+            }
         }
 
         public void SaveConfig(AIConfig newConfig)
@@ -126,18 +154,7 @@ namespace SmartTriage.AI
             PlayerPrefs.Save();
         }
 
-        public void ApplyDeepSeekPreset()
-        {
-            Config.endpointUrl = "https://api.deepseek.com/chat/completions";
-            if (string.IsNullOrWhiteSpace(Config.modelName) || Config.modelName.StartsWith("gpt"))
-                Config.modelName = "deepseek-chat";
-            SaveConfig(Config);
-        }
-
-        public void ClearHistory()
-        {
-            _history.Clear();
-        }
+        public void ClearHistory() => _history.Clear();
 
         public static string NormalizeEndpoint(string url)
         {
@@ -147,21 +164,14 @@ namespace SmartTriage.AI
             url = url.Trim().TrimEnd('/');
             if (url.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase))
                 return url;
-
             if (url.EndsWith("/v1", StringComparison.OrdinalIgnoreCase))
                 return url + "/chat/completions";
-
-            // Official DeepSeek docs use https://api.deepseek.com/chat/completions (without mandatory /v1)
             if (url.Contains("api.deepseek.com", StringComparison.OrdinalIgnoreCase))
                 return url + "/chat/completions";
-
             return url + "/v1/chat/completions";
         }
 
-        public bool HasValidApiKey()
-        {
-            return !string.IsNullOrWhiteSpace(Config.apiKey);
-        }
+        public bool HasValidApiKey() => !string.IsNullOrWhiteSpace(Config.apiKey);
 
         public void SendUserMessage(
             string userMessage,
@@ -170,7 +180,7 @@ namespace SmartTriage.AI
         {
             if (IsRequestInFlight)
             {
-                onCompleted?.Invoke(false, "上一条问诊请求仍在处理中，请稍候...");
+                onCompleted?.Invoke(false, AppLocalization.T("上一条请求仍在处理中，请稍候...", "Previous request is still running..."));
                 return;
             }
 
@@ -190,12 +200,12 @@ namespace SmartTriage.AI
         {
             if (IsRequestInFlight)
             {
-                onCompleted?.Invoke(false, "当前有请求正在进行中。");
+                onCompleted?.Invoke(false, AppLocalization.T("当前有请求正在进行中。", "A request is currently in progress."));
                 return;
             }
             if (!HasValidApiKey() && !IsLocalEndpoint(Config.endpointUrl))
             {
-                onCompleted?.Invoke(false, "请先填写 API Key（本地 Ollama 接口可留空）。");
+                onCompleted?.Invoke(false, AppLocalization.T("请先填写 API Key（本地 Ollama 可留空）。", "Enter your API Key first (optional for local Ollama)."));
                 return;
             }
             StartCoroutine(TestConnectionCoroutine(onCompleted));
@@ -207,7 +217,7 @@ namespace SmartTriage.AI
             string model = string.IsNullOrWhiteSpace(Config.modelName) ? "deepseek-chat" : Config.modelName.Trim();
             var messages = new List<ChatRequestMessageDto>
             {
-                new ChatRequestMessageDto { role = "user", content = "请回复：连接成功" }
+                new ChatRequestMessageDto { role = "user", content = AppLocalization.T("请回复：连接成功", "Reply: Connected") }
             };
 
             string bodyJson = SerializeRequestJson(model, messages, 0.2f, 512);
@@ -215,9 +225,9 @@ namespace SmartTriage.AI
             {
                 IsRequestInFlight = false;
                 if (ok)
-                    onCompleted?.Invoke(true, $"连接成功（{elapsedMs} ms）：{reply}");
+                    onCompleted?.Invoke(true, AppLocalization.T($"连接成功（{elapsedMs} ms）：{reply}", $"Connected ({elapsedMs} ms): {reply}"));
                 else
-                    onCompleted?.Invoke(false, $"连接失败：{reply}");
+                    onCompleted?.Invoke(false, AppLocalization.T($"连接失败：{reply}", $"Connection failed: {reply}"));
             });
         }
 
@@ -230,13 +240,13 @@ namespace SmartTriage.AI
 
             var messages = new List<ChatRequestMessageDto>();
             var sysSb = new StringBuilder();
-            sysSb.Append(string.IsNullOrWhiteSpace(Config.systemPrompt)
-                ? "你是专业的医疗导诊AI助手，请用简洁清晰中文给出科室推荐与就医注意。"
-                : Config.systemPrompt.Trim());
+            sysSb.Append(GetEffectiveSystemPrompt());
 
             if (!string.IsNullOrWhiteSpace(clinicalContextSummary))
             {
-                sysSb.Append("\n\n【当前患者在3D人体模型上选择的导诊上下文】\n");
+                sysSb.Append(AppLocalization.IsEnglish
+                    ? "\n\n[Selected 3D Anatomy & Symptoms]\n"
+                    : "\n\n【当前选中的3D部位与症状】\n");
                 sysSb.Append(clinicalContextSummary);
             }
 
@@ -244,9 +254,7 @@ namespace SmartTriage.AI
 
             int startIdx = Mathf.Max(0, _history.Count - 16);
             for (int i = startIdx; i < _history.Count; i++)
-            {
                 messages.Add(_history[i]);
-            }
             messages.Add(new ChatRequestMessageDto { role = "user", content = userMessage });
 
             string model = string.IsNullOrWhiteSpace(Config.modelName) ? "deepseek-chat" : Config.modelName.Trim();
@@ -270,7 +278,6 @@ namespace SmartTriage.AI
             float temperature,
             int maxTokens)
         {
-            // deepseek-reasoner does not support sampling params (temperature, top_p, etc.)
             bool isReasoningModel = model.Contains("reasoner", StringComparison.OrdinalIgnoreCase);
             if (isReasoningModel)
             {
@@ -308,9 +315,7 @@ namespace SmartTriage.AI
             req.SetRequestHeader("Content-Type", "application/json");
             req.SetRequestHeader("Accept", "application/json");
             if (!string.IsNullOrWhiteSpace(Config.apiKey))
-            {
                 req.SetRequestHeader("Authorization", "Bearer " + Config.apiKey.Trim());
-            }
 
             yield return req.SendWebRequest();
             sw.Stop();
@@ -332,7 +337,7 @@ namespace SmartTriage.AI
                     }
                     catch { /* ignore parse error */ }
                 }
-                callback?.Invoke(false, $"网络或接口异常 ({errDetail})", sw.ElapsedMilliseconds);
+                callback?.Invoke(false, AppLocalization.T($"接口异常 ({errDetail})", $"API error ({errDetail})"), sw.ElapsedMilliseconds);
                 yield break;
             }
 
@@ -350,15 +355,15 @@ namespace SmartTriage.AI
                     string content = parsed.choices[0].message.content;
                     if (string.IsNullOrWhiteSpace(content))
                         content = parsed.choices[0].message.reasoning_content;
-                    callback?.Invoke(true, string.IsNullOrWhiteSpace(content) ? "（模型返回了空回复）" : content.Trim(), sw.ElapsedMilliseconds);
+                    callback?.Invoke(true, string.IsNullOrWhiteSpace(content) ? AppLocalization.T("（空回复）", "(Empty response)") : content.Trim(), sw.ElapsedMilliseconds);
                     yield break;
                 }
 
-                callback?.Invoke(false, "未能解析模型返回数据：" + rawResp, sw.ElapsedMilliseconds);
+                callback?.Invoke(false, AppLocalization.T("无法解析响应：" + rawResp, "Unparseable response: " + rawResp), sw.ElapsedMilliseconds);
             }
             catch (Exception ex)
             {
-                callback?.Invoke(false, "解析响应失败：" + ex.Message, sw.ElapsedMilliseconds);
+                callback?.Invoke(false, AppLocalization.T("解析失败：" + ex.Message, "Parse error: " + ex.Message), sw.ElapsedMilliseconds);
             }
         }
 
@@ -371,23 +376,31 @@ namespace SmartTriage.AI
 
         private static string BuildOfflineTriageFallback(string userMsg, string contextSummary)
         {
+            string combined = userMsg + " " + contextSummary;
+            var localEval = TriageEngine.Evaluate(null, null, combined, 1, 0);
+            bool en = AppLocalization.IsEnglish;
             var sb = new StringBuilder();
-            sb.AppendLine("【离线预问诊提示】（当前尚未填写外部大模型 API Key，可随时点击右上角【API设置】接入 DeepSeek 等兼容接口）");
-            if (!string.IsNullOrWhiteSpace(contextSummary))
-            {
-                sb.AppendLine();
-                sb.AppendLine("当前关联位置与信息：");
-                sb.AppendLine(contextSummary);
-            }
 
-            string combined = (userMsg + " " + contextSummary);
-            var localEval = Core.TriageEngine.Evaluate(null, null, combined, 1, "待确认");
-            sb.AppendLine();
-            sb.AppendLine($"• 建议优先挂号科室：{localEval.primaryDepartment}");
-            if (localEval.secondaryDepartments.Count > 0)
-                sb.AppendLine($"• 备选关联科室：{string.Join("、", localEval.secondaryDepartments)}");
-            sb.AppendLine($"• 紧迫度评估：{localEval.urgencyLabel}");
-            sb.AppendLine("• 通用建议：如疼痛剧烈、突发呼吸困难、意识改变或高热不退，请直接前往医院急诊科就诊。");
+            if (en)
+            {
+                sb.AppendLine("[Offline Preview] Add an API key in API Settings for full AI advice.");
+                sb.AppendLine($"[Recommended Dept] {localEval.LocalizedPrimaryDepartment}");
+                if (localEval.secondaryDepartments.Count > 0)
+                    sb.AppendLine($"  Backup: {string.Join(" / ", localEval.GetLocalizedSecondaryDepartments())}");
+                sb.AppendLine($"[Urgency] {localEval.urgencyLabel}");
+                sb.AppendLine("[Red Flags] Seek ER immediately for severe pain, chest pressure, breathing trouble, or confusion.");
+                sb.Append("[Note] Guidance only; consult a physician in person.");
+            }
+            else
+            {
+                sb.AppendLine("（离线预问诊 · 点右上角【API设置】可接入 DeepSeek）");
+                sb.AppendLine($"【推荐科室】{localEval.primaryDepartment}");
+                if (localEval.secondaryDepartments.Count > 0)
+                    sb.AppendLine($"  备选：{string.Join(" / ", localEval.secondaryDepartments)}");
+                sb.AppendLine($"【紧迫度】{localEval.urgencyLabel}");
+                sb.AppendLine("【急诊预警】若剧痛、胸闷大汗、呼吸困难或意识异常，立即急诊或拨打 120。");
+                sb.Append("【温馨提示】仅作分诊参考，以面诊为准。");
+            }
             return sb.ToString();
         }
     }

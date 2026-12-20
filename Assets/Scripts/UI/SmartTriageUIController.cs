@@ -28,11 +28,16 @@ namespace SmartTriage.UI
         [SerializeField] private CustomAIClient aiClient;
         [SerializeField] private TMP_FontAsset uiFont;
 
-        // Top Bar & 3-Step Clinical Stepper
+        // Top Bar & 3-Step Clinical Stepper + Gender/Language Toggles
         private readonly UnityEngine.UI.Image[] _stepCircles = new UnityEngine.UI.Image[3];
         private readonly TextMeshProUGUI[] _stepNumbers = new TextMeshProUGUI[3];
         private readonly TextMeshProUGUI[] _stepLabels = new TextMeshProUGUI[3];
         private readonly UnityEngine.UI.Image[] _stepConnectors = new UnityEngine.UI.Image[2];
+        private readonly List<StyledButtonRef> _genderBtns = new List<StyledButtonRef>();
+        private readonly List<StyledButtonRef> _langBtns = new List<StyledButtonRef>();
+        private readonly List<Action> _localizedRefreshers = new List<Action>();
+        private readonly Dictionary<string, TextMeshProUGUI> _modalSiblingRoomTexts = new Dictionary<string, TextMeshProUGUI>();
+        private bool _modalDeptIsEmergency;
 
         // Left Vertical Control Dock
         private readonly List<StyledButtonRef> _viewPresetBtns = new List<StyledButtonRef>();
@@ -80,10 +85,8 @@ namespace SmartTriage.UI
         // Runtime Triage State
         private readonly HashSet<SymptomOption> _selectedSymptoms = new HashSet<SymptomOption>();
         private readonly Dictionary<SymptomOption, StyledButtonRef> _symptomBtnRefs = new Dictionary<SymptomOption, StyledButtonRef>();
-        private int _severityLevel = 1; // 0=轻度, 1=中度, 2=剧烈
+        private int _severityLevel = 1;
         private int _durationIndex = 0;
-        private static readonly string[] SeverityLabels = { "轻度不适", "中度影响", "剧烈疼痛" };
-        private static readonly string[] DurationLabels = { "刚出现/急性", "1~3天", "1周以上", "长期反复" };
         private TriageResult _lastResult;
 
         // Triage Result Modal Popup & 3D Virtual Hospital Map
@@ -170,15 +173,21 @@ namespace SmartTriage.UI
                 bodyController.OnRegionChanged -= HandleRegionChanged;
                 bodyController.OnPartSelected -= HandlePartSelected;
                 bodyController.OnPartHovered -= HandlePartHovered;
+                bodyController.OnGenderChanged -= HandleGenderChanged;
             }
+            AppLocalization.OnLanguageChanged -= HandleLanguageChanged;
         }
 
         private void SubscribeEvents()
         {
-            if (bodyController == null) return;
-            bodyController.OnRegionChanged += HandleRegionChanged;
-            bodyController.OnPartSelected += HandlePartSelected;
-            bodyController.OnPartHovered += HandlePartHovered;
+            if (bodyController != null)
+            {
+                bodyController.OnRegionChanged += HandleRegionChanged;
+                bodyController.OnPartSelected += HandlePartSelected;
+                bodyController.OnPartHovered += HandlePartHovered;
+                bodyController.OnGenderChanged += HandleGenderChanged;
+            }
+            AppLocalization.OnLanguageChanged += HandleLanguageChanged;
         }
 
         // =========================================================================
@@ -204,6 +213,7 @@ namespace SmartTriage.UI
                 gameObject.AddComponent<GraphicRaycaster>();
 
             _rootCanvasRect = GetComponent<RectTransform>();
+            _localizedRefreshers.Clear();
 
             for (int i = transform.childCount - 1; i >= 0; i--)
                 Destroy(transform.GetChild(i).gameObject);
@@ -283,7 +293,8 @@ namespace SmartTriage.UI
             crossRt.offsetMin = new Vector2(6f, 6f);
             crossRt.offsetMax = new Vector2(-6f, -6f);
 
-            var title = CreateText("AppTitle", brandGo.transform, "SmartTriage · 智能3D医疗导诊", 21, FontStyles.Bold, TriagePalette.UiTextPrimary);
+            var title = CreateText("AppTitle", brandGo.transform, "SmartTriage · 智能3D医疗导诊", 20, FontStyles.Bold, TriagePalette.UiTextPrimary);
+            BindLoc(title, "SmartTriage · 智能3D医疗导诊", "SmartTriage · 3D Triage");
             title.alignment = TextAlignmentOptions.MidlineLeft;
             SetLayoutElement(title.gameObject, prefW: 360f, prefH: 42f);
 
@@ -294,18 +305,19 @@ namespace SmartTriage.UI
             sRt.anchorMin = new Vector2(0.5f, 0.5f);
             sRt.anchorMax = new Vector2(0.5f, 0.5f);
             sRt.pivot = new Vector2(0.5f, 0.5f);
-            sRt.anchoredPosition = new Vector2(-24f, 0f);
-            sRt.sizeDelta = new Vector2(560f, 44f);
+            sRt.anchoredPosition = new Vector2(-42f, 0f);
+            sRt.sizeDelta = new Vector2(520f, 44f);
 
             var sHlg = stepperGo.AddComponent<HorizontalLayoutGroup>();
-            sHlg.spacing = 12f;
+            sHlg.spacing = 10f;
             sHlg.childAlignment = TextAnchor.MiddleCenter;
             sHlg.childControlWidth = true;
             sHlg.childControlHeight = true;
             sHlg.childForceExpandWidth = false;
             sHlg.childForceExpandHeight = false;
 
-            string[] stepTitles = { "定位部位", "描述症状", "科室推荐" };
+            string[] stepTitlesZh = { "定位部位", "描述症状", "科室推荐" };
+            string[] stepTitlesEn = { "Locate", "Symptoms", "Result" };
             for (int i = 0; i < 3; i++)
             {
                 var stepItem = new GameObject($"Step_{i + 1}", typeof(RectTransform));
@@ -317,7 +329,7 @@ namespace SmartTriage.UI
                 itemHlg.childControlHeight = true;
                 itemHlg.childForceExpandWidth = false;
                 itemHlg.childForceExpandHeight = false;
-                SetLayoutElement(stepItem, prefW: 118f, prefH: 36f);
+                SetLayoutElement(stepItem, prefW: 120f, prefH: 36f);
 
                 var circleGo = new GameObject("Circle", typeof(RectTransform));
                 circleGo.transform.SetParent(stepItem.transform, false);
@@ -330,9 +342,10 @@ namespace SmartTriage.UI
                 numTmp.alignment = TextAlignmentOptions.Center;
                 StretchFull(numTmp.GetComponent<RectTransform>());
 
-                var lblTmp = CreateText("Label", stepItem.transform, stepTitles[i], 16, FontStyles.Bold, TriagePalette.UiTextSecondary);
+                var lblTmp = CreateText("Label", stepItem.transform, stepTitlesZh[i], 15, FontStyles.Bold, TriagePalette.UiTextSecondary);
+                BindLoc(lblTmp, stepTitlesZh[i], stepTitlesEn[i]);
                 lblTmp.alignment = TextAlignmentOptions.MidlineLeft;
-                SetLayoutElement(lblTmp.gameObject, prefW: 80f, prefH: 32f);
+                SetLayoutElement(lblTmp.gameObject, prefW: 84f, prefH: 32f);
 
                 _stepCircles[i] = circleImg;
                 _stepNumbers[i] = numTmp;
@@ -341,21 +354,81 @@ namespace SmartTriage.UI
                 if (i < 2)
                 {
                     var conn = CreateImage($"Conn_{i}", stepperGo.transform, TriagePalette.UiBorder);
-                    SetLayoutElement(conn.gameObject, prefW: 44f, prefH: 2f);
+                    SetLayoutElement(conn.gameObject, prefW: 36f, prefH: 2f);
                     _stepConnectors[i] = conn;
                 }
             }
 
-            // Right Touch-Friendly Reset View Button
+            // Right Controls Group: Gender Pill (男/女) + Language Pill (中文/EN) + Reset View
+            var rightGroup = new GameObject("TopBarRightControls", typeof(RectTransform));
+            rightGroup.transform.SetParent(bar.transform, false);
+            var rgRt = rightGroup.GetComponent<RectTransform>();
+            rgRt.anchorMin = new Vector2(1f, 0.5f);
+            rgRt.anchorMax = new Vector2(1f, 0.5f);
+            rgRt.pivot = new Vector2(1f, 0.5f);
+            rgRt.anchoredPosition = new Vector2(-24f, 0f);
+            rgRt.sizeDelta = new Vector2(468f, 46f);
+
+            var rgHlg = rightGroup.AddComponent<HorizontalLayoutGroup>();
+            rgHlg.spacing = 10f;
+            rgHlg.childAlignment = TextAnchor.MiddleRight;
+            rgHlg.childControlWidth = true;
+            rgHlg.childControlHeight = true;
+            rgHlg.childForceExpandWidth = false;
+            rgHlg.childForceExpandHeight = false;
+
+            // Gender Segmented Pill
+            var genderPill = CreateRoundedCard("GenderTogglePill", rightGroup.transform, TriagePalette.UiCard, TriagePalette.UiBorder, usePill: true, withShadow: false);
+            var gpHlg = genderPill.AddComponent<HorizontalLayoutGroup>();
+            gpHlg.padding = new RectOffset(3, 3, 3, 3);
+            gpHlg.spacing = 2f;
+            gpHlg.childControlWidth = true;
+            gpHlg.childControlHeight = true;
+            gpHlg.childForceExpandWidth = false;
+            gpHlg.childForceExpandHeight = true;
+            SetLayoutElement(genderPill, prefW: 152f, prefH: 42f);
+
+            _genderBtns.Clear();
+            var maleBtn = CreateStyledButton("GenderMaleBtn", genderPill.transform, "男", TriagePalette.UiAccentTeal, Color.clear, Color.white, 72f, 36f,
+                () => bodyController?.SetGender(BodyGender.Male), usePill: true, fontSize: 14, bold: true);
+            BindLoc(maleBtn.Label, "男", "Male");
+            var femaleBtn = CreateStyledButton("GenderFemaleBtn", genderPill.transform, "女", Color.clear, Color.clear, TriagePalette.UiTextSecondary, 72f, 36f,
+                () => bodyController?.SetGender(BodyGender.Female), usePill: true, fontSize: 14, bold: false);
+            BindLoc(femaleBtn.Label, "女", "Female");
+            _genderBtns.Add(maleBtn);
+            _genderBtns.Add(femaleBtn);
+            UpdateGenderToggleVisuals(bodyController != null ? bodyController.CurrentGender : BodyGender.Male);
+
+            // Language Segmented Pill
+            var langPill = CreateRoundedCard("LangTogglePill", rightGroup.transform, TriagePalette.UiCard, TriagePalette.UiBorder, usePill: true, withShadow: false);
+            var lpHlg = langPill.AddComponent<HorizontalLayoutGroup>();
+            lpHlg.padding = new RectOffset(3, 3, 3, 3);
+            lpHlg.spacing = 2f;
+            lpHlg.childControlWidth = true;
+            lpHlg.childControlHeight = true;
+            lpHlg.childForceExpandWidth = false;
+            lpHlg.childForceExpandHeight = true;
+            SetLayoutElement(langPill, prefW: 126f, prefH: 42f);
+
+            _langBtns.Clear();
+            var zhBtn = CreateStyledButton("LangZhBtn", langPill.transform, "中文", TriagePalette.UiAccentTeal, Color.clear, Color.white, 60f, 36f,
+                () => AppLocalization.SetLanguage(AppLanguage.ZhCN), usePill: true, fontSize: 13, bold: true);
+            var enBtn = CreateStyledButton("LangEnBtn", langPill.transform, "EN", Color.clear, Color.clear, TriagePalette.UiTextSecondary, 58f, 36f,
+                () => AppLocalization.SetLanguage(AppLanguage.EnUS), usePill: true, fontSize: 13, bold: false);
+            _langBtns.Add(zhBtn);
+            _langBtns.Add(enBtn);
+            UpdateLangToggleVisuals(AppLocalization.Current);
+
+            // Reset View Button
             var resetBtn = CreateStyledButton(
                 "ResetViewBtn",
-                bar.transform,
+                rightGroup.transform,
                 "重置视角",
                 TriagePalette.UiSurface,
                 TriagePalette.UiBorder,
                 TriagePalette.UiTextPrimary,
-                132f,
-                46f,
+                122f,
+                42f,
                 () =>
                 {
                     bodyController?.ResetToOverview();
@@ -364,14 +437,9 @@ namespace SmartTriage.UI
                     UpdateLayerFilterVisuals(0);
                 },
                 usePill: false,
-                fontSize: 16,
+                fontSize: 15,
                 bold: false);
-            var rRt = resetBtn.Button.GetComponent<RectTransform>();
-            rRt.anchorMin = new Vector2(1f, 0.5f);
-            rRt.anchorMax = new Vector2(1f, 0.5f);
-            rRt.pivot = new Vector2(1f, 0.5f);
-            rRt.anchoredPosition = new Vector2(-28f, 0f);
-            rRt.sizeDelta = new Vector2(132f, 46f);
+            BindLoc(resetBtn.Label, "重置视角", "Reset View");
 
             UpdateStepperState(0);
         }
@@ -385,7 +453,7 @@ namespace SmartTriage.UI
             dRt.anchorMax = new Vector2(0f, 0.5f);
             dRt.pivot = new Vector2(0f, 0.5f);
             dRt.anchoredPosition = new Vector2(24f, -12f);
-            dRt.sizeDelta = new Vector2(126f, 480f);
+            dRt.sizeDelta = new Vector2(142f, 480f);
 
             var dVlg = dock.AddComponent<VerticalLayoutGroup>();
             dVlg.spacing = 16f;
@@ -400,6 +468,7 @@ namespace SmartTriage.UI
             var viewCard = CreateElevatedCard("ViewPresetCard", dock.transform, TriagePalette.UiSurface, padding: 8, spacing: 6f);
             _viewPresetBtns.Clear();
             string[] viewNames = { "总览", "正面", "背面" };
+            string[] viewNamesEn = { "Overview", "Front", "Back" };
             Action[] viewActions =
             {
                 () => { bodyController?.ResetToOverview(); cameraController?.SetOverviewPreset(10f, 8f); },
@@ -425,8 +494,9 @@ namespace SmartTriage.UI
                         UpdateViewPresetVisuals(idx);
                     },
                     flexW: 1f,
-                    fontSize: 16,
+                    fontSize: 15,
                     bold: idx == 0);
+                BindLoc(btn.Label, viewNames[idx], viewNamesEn[idx]);
                 _viewPresetBtns.Add(btn);
             }
 
@@ -434,6 +504,7 @@ namespace SmartTriage.UI
             var layerCard = CreateElevatedCard("LayerFilterCard", dock.transform, TriagePalette.UiSurface, padding: 8, spacing: 6f);
             _layerFilterBtns.Clear();
             string[] layerNames = { "全部图层", "表层皮肤", "骨骼支架", "深层脏器" };
+            string[] layerNamesEn = { "All Layers", "Skin", "Skeleton", "Organs" };
             int[] layerVals = { -1, 0, 1, 2 };
 
             for (int i = 0; i < layerNames.Length; i++)
@@ -455,8 +526,9 @@ namespace SmartTriage.UI
                         UpdateLayerFilterVisuals(idx);
                     },
                     flexW: 1f,
-                    fontSize: 16,
+                    fontSize: 15,
                     bold: idx == 0);
+                BindLoc(btn.Label, layerNames[idx], layerNamesEn[idx]);
                 _layerFilterBtns.Add(btn);
             }
 
@@ -500,23 +572,23 @@ namespace SmartTriage.UI
             expRt.anchorMin = new Vector2(0f, 0f);
             expRt.anchorMax = new Vector2(0f, 0f);
             expRt.pivot = new Vector2(0f, 0f);
-            expRt.anchoredPosition = new Vector2(168f, 80f);
+            expRt.anchoredPosition = new Vector2(182f, 80f);
             expRt.sizeDelta = new Vector2(336f, 200f);
             _explodedLayerPanel.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
 
             var hdrRow = CreateHorizontalRow("HeaderRow", _explodedLayerPanel.transform, 40f, 8f);
-            _explodedRegionHeader = CreateText("ExplodedTitle", hdrRow.transform, "部位分层展开", 17, FontStyles.Bold, TriagePalette.UiAccentTeal);
+            _explodedRegionHeader = CreateText("ExplodedTitle", hdrRow.transform, "部位分层展开", 16, FontStyles.Bold, TriagePalette.UiAccentTeal);
             _explodedRegionHeader.alignment = TextAlignmentOptions.MidlineLeft;
             SetLayoutElement(_explodedRegionHeader.gameObject, flexW: 1f, prefH: 38f);
 
-            CreateStyledButton(
+            var backBtn = CreateStyledButton(
                 "BackOverviewBtn",
                 hdrRow.transform,
                 "收起总览",
                 TriagePalette.UiCard,
                 TriagePalette.UiBorder,
                 TriagePalette.UiTextPrimary,
-                92f,
+                96f,
                 40f,
                 () =>
                 {
@@ -524,10 +596,12 @@ namespace SmartTriage.UI
                     cameraController?.SetOverviewPreset(10f, 8f);
                     UpdateViewPresetVisuals(0);
                 },
-                fontSize: 14,
+                fontSize: 13,
                 bold: true);
+            BindLoc(backBtn.Label, "收起总览", "Collapse");
 
             var subHint = CreateText("ExplodeHint", _explodedLayerPanel.transform, "点击下方解剖层或直接点选 3D 结构：", 13, FontStyles.Normal, TriagePalette.UiTextSecondary);
+            BindLoc(subHint, "点击下方解剖层或直接点选 3D 结构：", "Select a layer below or tap the 3D part:");
             SetLayoutElement(subHint.gameObject, prefH: 20f);
 
             var listGo = new GameObject("LayerList", typeof(RectTransform));
@@ -605,7 +679,7 @@ namespace SmartTriage.UI
             // SECTION 1: 部位精确定位
             // =================================================================
             var sec1 = CreateSectionContainer("SectionLocation", content, 10f);
-            CreateSectionHeader(sec1.transform, "部位精确定位", out _selectedRegionTag);
+            CreateSectionHeader(sec1.transform, "部位精确定位", "Body Area", out _selectedRegionTag);
 
             _selectedPartTitle = CreateText("PartTitle", sec1.transform, "请点击左侧 3D 人体模型选择不适部位", 22, FontStyles.Bold, TriagePalette.UiTextPrimary);
             _selectedPartDesc = CreateText("PartDesc", sec1.transform,
@@ -613,19 +687,20 @@ namespace SmartTriage.UI
 
             // Touch-Friendly Quick Region Pills (2 clean rows of 3 large touch buttons)
             var quickLbl = CreateText("QuickRegionLbl", sec1.transform, "快捷部位入口（触控直达）：", 14, FontStyles.Bold, TriagePalette.UiTextSecondary);
+            BindLoc(quickLbl, "快捷部位入口（触控直达）：", "Quick Region Access:");
             SetLayoutElement(quickLbl.gameObject, prefH: 22f);
 
             _quickRegionBtns.Clear();
             var quickRow1 = CreateHorizontalRow("QuickRegionRow1", sec1.transform, 46f, 8f);
             var quickRow2 = CreateHorizontalRow("QuickRegionRow2", sec1.transform, 46f, 8f);
-            (BodyRegionId id, string label, Transform row)[] quickRegions =
+            (BodyRegionId id, string labelZh, string labelEn, Transform row)[] quickRegions =
             {
-                (BodyRegionId.HeadNeck, "头颈部", quickRow1.transform),
-                (BodyRegionId.Thorax,   "胸部",   quickRow1.transform),
-                (BodyRegionId.Abdomen,  "腹部",   quickRow1.transform),
-                (BodyRegionId.SpineBack,"脊柱腰背", quickRow2.transform),
-                (BodyRegionId.RightArm, "上肢",   quickRow2.transform),
-                (BodyRegionId.RightLeg, "下肢",   quickRow2.transform)
+                (BodyRegionId.HeadNeck, "头颈部", "Head/Neck", quickRow1.transform),
+                (BodyRegionId.Thorax,   "胸部",   "Chest",     quickRow1.transform),
+                (BodyRegionId.Abdomen,  "腹部",   "Abdomen",   quickRow1.transform),
+                (BodyRegionId.SpineBack,"脊柱腰背","Spine/Back", quickRow2.transform),
+                (BodyRegionId.RightArm, "上肢",   "Arms",      quickRow2.transform),
+                (BodyRegionId.RightLeg, "下肢",   "Legs",      quickRow2.transform)
             };
             foreach (var qr in quickRegions)
             {
@@ -633,7 +708,7 @@ namespace SmartTriage.UI
                 var qBtn = CreateStyledButton(
                     $"Quick_{qr.id}",
                     qr.row,
-                    qr.label,
+                    qr.labelZh,
                     TriagePalette.UiSurface,
                     TriagePalette.UiBorder,
                     TriagePalette.UiTextPrimary,
@@ -644,6 +719,7 @@ namespace SmartTriage.UI
                     usePill: true,
                     fontSize: 15,
                     bold: false);
+                BindLoc(qBtn.Label, qr.labelZh, qr.labelEn);
                 _quickRegionBtns[capturedId] = qBtn;
             }
 
@@ -653,7 +729,7 @@ namespace SmartTriage.UI
             // SECTION 2: 症状与体征评估
             // =================================================================
             var sec2 = CreateSectionContainer("SectionSymptoms", content, 12f);
-            CreateSectionHeader(sec2.transform, "症状与体征评估", out _);
+            CreateSectionHeader(sec2.transform, "症状与体征评估", "Symptoms", out _);
 
             var chipsGo = new GameObject("SymptomChips", typeof(RectTransform));
             chipsGo.transform.SetParent(sec2.transform, false);
@@ -667,19 +743,23 @@ namespace SmartTriage.UI
 
             _customSymptomInput = CreateInputField("CustomSymptomInput", sec2.transform,
                 "例如：饭后右上腹闷痛、伴有低烧38℃、持续两天...", 96f, true);
+            BindPlaceholder(_customSymptomInput,
+                "例如：饭后右上腹闷痛、伴有低烧38℃、持续两天...",
+                "e.g. upper right abdominal pain after meals, low fever, 2 days...");
 
             // Severity Selector
             var sevLbl = CreateText("SevLbl", sec2.transform, "症状严重程度", 15, FontStyles.Bold, TriagePalette.UiTextPrimary);
+            BindLoc(sevLbl, "症状严重程度", "Severity");
             SetLayoutElement(sevLbl.gameObject, prefH: 24f);
             var sevRow = CreateHorizontalRow("SeverityRow", sec2.transform, 46f, 10f);
             _severityBtns.Clear();
-            for (int i = 0; i < SeverityLabels.Length; i++)
+            for (int i = 0; i < TriageEngine.SeverityLabelsZh.Length; i++)
             {
                 int idx = i;
                 var b = CreateStyledButton(
                     $"Sev_{i}",
                     sevRow.transform,
-                    SeverityLabels[i],
+                    TriageEngine.SeverityLabelsZh[i],
                     TriagePalette.UiSurface,
                     TriagePalette.UiBorder,
                     TriagePalette.UiTextPrimary,
@@ -694,22 +774,24 @@ namespace SmartTriage.UI
                     usePill: true,
                     fontSize: 15,
                     bold: false);
+                BindLoc(b.Label, TriageEngine.SeverityLabelsZh[idx], TriageEngine.SeverityLabelsEn[idx]);
                 _severityBtns.Add(b);
             }
             RefreshSegmentButtons(_severityBtns, _severityLevel);
 
             // Duration Selector
             var durLbl = CreateText("DurLbl", sec2.transform, "持续时间", 15, FontStyles.Bold, TriagePalette.UiTextPrimary);
+            BindLoc(durLbl, "持续时间", "Duration");
             SetLayoutElement(durLbl.gameObject, prefH: 24f);
             var durRow = CreateHorizontalRow("DurationRow", sec2.transform, 46f, 8f);
             _durationBtns.Clear();
-            for (int i = 0; i < DurationLabels.Length; i++)
+            for (int i = 0; i < TriageEngine.DurationLabelsZh.Length; i++)
             {
                 int idx = i;
                 var b = CreateStyledButton(
                     $"Dur_{i}",
                     durRow.transform,
-                    DurationLabels[i],
+                    TriageEngine.DurationLabelsZh[i],
                     TriagePalette.UiSurface,
                     TriagePalette.UiBorder,
                     TriagePalette.UiTextPrimary,
@@ -722,8 +804,9 @@ namespace SmartTriage.UI
                     },
                     flexW: 1f,
                     usePill: true,
-                    fontSize: 14,
+                    fontSize: 13,
                     bold: false);
+                BindLoc(b.Label, TriageEngine.DurationLabelsZh[idx], TriageEngine.DurationLabelsEn[idx]);
                 _durationBtns.Add(b);
             }
             RefreshSegmentButtons(_durationBtns, _durationIndex);
@@ -740,7 +823,7 @@ namespace SmartTriage.UI
             resVlg.childForceExpandWidth = true;
             resVlg.childForceExpandHeight = false;
 
-            CreateSectionHeader(_resultCardRoot.transform, "智能导诊推荐结果", out _);
+            CreateSectionHeader(_resultCardRoot.transform, "智能导诊推荐结果", "Recommendation", out _);
 
             var bannerGo = CreateRoundedCard("UrgencyBanner", _resultCardRoot.transform, TriagePalette.UrgencyRoutine, Color.clear, usePill: true, withShadow: false);
             var bHlg = bannerGo.AddComponent<HorizontalLayoutGroup>();
@@ -750,17 +833,18 @@ namespace SmartTriage.UI
             bHlg.childControlHeight = true;
             SetLayoutElement(bannerGo, prefH: 38f);
             _urgencyBannerBg = bannerGo.GetComponent<UnityEngine.UI.Image>();
-            _urgencyBannerText = CreateText("UrgencyText", bannerGo.transform, "常规门诊 · 可按预约时段挂号", 14, FontStyles.Bold, Color.white);
+            _urgencyBannerText = CreateText("UrgencyText", bannerGo.transform, "常规门诊 · 预约就诊", 14, FontStyles.Bold, Color.white);
 
             var deptLbl = CreateText("DeptCaption", _resultCardRoot.transform, "建议优先挂号科室：", 14, FontStyles.Normal, TriagePalette.UiTextSecondary);
+            BindLoc(deptLbl, "建议优先挂号科室：", "Recommended Department:");
             SetLayoutElement(deptLbl.gameObject, prefH: 20f);
 
             _primaryDeptText = CreateText("PrimaryDept", _resultCardRoot.transform, "请选择部位与症状后点击分析", 24, FontStyles.Bold, TriagePalette.UiAccentTeal);
             _secondaryDeptText = CreateText("SecondaryDept", _resultCardRoot.transform, "", 15, FontStyles.Normal, TriagePalette.UiAccentSky);
-            _reasoningText = CreateText("ReasoningText", _resultCardRoot.transform, "", 15, FontStyles.Normal, TriagePalette.UiTextPrimary);
+            _reasoningText = CreateText("ReasoningText", _resultCardRoot.transform, "", 14, FontStyles.Normal, TriagePalette.UiTextPrimary);
             _prepAdviceText = CreateText("PrepAdviceText", _resultCardRoot.transform, "", 14, FontStyles.Normal, TriagePalette.UiTextSecondary);
 
-            CreateStyledButton(
+            var openMapBtn = CreateStyledButton(
                 "OpenMapModalBtn",
                 _resultCardRoot.transform,
                 "查看弹窗与 3D 医院科室导航地图",
@@ -777,8 +861,9 @@ namespace SmartTriage.UI
                 usePill: false,
                 fontSize: 15,
                 bold: true);
+            BindLoc(openMapBtn.Label, "查看弹窗与 3D 医院科室导航地图", "Open 3D Hospital Floor Map");
 
-            CreateStyledButton(
+            var askAiBtn = CreateStyledButton(
                 "AskAIBtn",
                 _resultCardRoot.transform,
                 "发送病情给 AI 导诊助手获取深度建议",
@@ -792,6 +877,7 @@ namespace SmartTriage.UI
                 usePill: false,
                 fontSize: 15,
                 bold: true);
+            BindLoc(askAiBtn.Label, "发送病情给 AI 导诊助手获取深度建议", "Ask AI Assistant for Advice");
 
             _resultCardRoot.SetActive(false);
 
@@ -830,6 +916,7 @@ namespace SmartTriage.UI
                 usePill: false,
                 fontSize: 18,
                 bold: true);
+            BindLoc(analyzeBtn.Label, "智能分诊并推荐就诊科室", "Get Department Recommendation");
             var aRt = analyzeBtn.Button.GetComponent<RectTransform>();
             aRt.anchorMin = new Vector2(0f, 0.5f);
             aRt.anchorMax = new Vector2(1f, 0.5f);
@@ -875,17 +962,21 @@ namespace SmartTriage.UI
             hHlg.childForceExpandWidth = false;
             hHlg.childForceExpandHeight = false;
 
-            var aiTitle = CreateText("AITitle", header.transform, "AI 导诊助手", 18, FontStyles.Bold, TriagePalette.UiTextPrimary);
+            var aiTitle = CreateText("AITitle", header.transform, "AI 导诊助手", 17, FontStyles.Bold, TriagePalette.UiTextPrimary);
+            BindLoc(aiTitle, "AI 导诊助手", "AI Assistant");
             aiTitle.alignment = TextAlignmentOptions.MidlineLeft;
-            SetLayoutElement(aiTitle.gameObject, prefW: 108f, prefH: 36f);
+            SetLayoutElement(aiTitle.gameObject, prefW: 112f, prefH: 36f);
 
             _aiProviderBadge = CreateText("ProviderBadge", header.transform, "本地预问诊", 13, FontStyles.Normal, TriagePalette.UiAccentTeal);
             _aiProviderBadge.alignment = TextAlignmentOptions.MidlineLeft;
             SetLayoutElement(_aiProviderBadge.gameObject, flexW: 1f, prefH: 32f);
 
-            CreateStyledButton("SyncPartBtn", header.transform, "同步", TriagePalette.UiSurface, TriagePalette.UiBorder, TriagePalette.UiTextPrimary, 62f, 40f, SendCurrentContextToAI, fontSize: 14);
-            CreateStyledButton("ApiSettingsBtn", header.transform, "API设置", TriagePalette.UiAccentTealSoft, TriagePalette.UiAccentTealBorder, TriagePalette.UiAccentTealHover, 82f, 40f, ToggleAISettingsView, fontSize: 14, bold: true);
-            CreateStyledButton("CollapseAIBtn", header.transform, "收起", TriagePalette.UiCard, Color.clear, TriagePalette.UiTextSecondary, 58f, 40f, () => _aiBubble.SetExpanded(false), fontSize: 14);
+            var syncBtn = CreateStyledButton("SyncPartBtn", header.transform, "同步", TriagePalette.UiSurface, TriagePalette.UiBorder, TriagePalette.UiTextPrimary, 62f, 40f, SendCurrentContextToAI, fontSize: 13);
+            BindLoc(syncBtn.Label, "同步", "Sync");
+            var apiBtn = CreateStyledButton("ApiSettingsBtn", header.transform, "API设置", TriagePalette.UiAccentTealSoft, TriagePalette.UiAccentTealBorder, TriagePalette.UiAccentTealHover, 82f, 40f, ToggleAISettingsView, fontSize: 13, bold: true);
+            BindLoc(apiBtn.Label, "API设置", "API");
+            var closeAiBtn = CreateStyledButton("CollapseAIBtn", header.transform, "收起", TriagePalette.UiCard, Color.clear, TriagePalette.UiTextSecondary, 58f, 40f, () => _aiBubble.SetExpanded(false), fontSize: 13);
+            BindLoc(closeAiBtn.Label, "收起", "Hide");
 
             // Chat View Container
             _chatViewRoot = new GameObject("ChatView", typeof(RectTransform));
@@ -912,9 +1003,18 @@ namespace SmartTriage.UI
             qRt.anchoredPosition = new Vector2(0f, 64f);
             qRt.sizeDelta = new Vector2(0f, 40f);
 
-            CreateStyledButton("QP1", quickRow.transform, "解读当前症状", TriagePalette.UiSurface, TriagePalette.UiBorder, TriagePalette.UiTextPrimary, 0f, 40f, () => SubmitAIMessage("请结合我选中的人体部位和症状，详细分析可能的常见原因与挂号建议。"), flexW: 1f, usePill: true, fontSize: 13);
-            CreateStyledButton("QP2", quickRow.transform, "就诊前注意", TriagePalette.UiSurface, TriagePalette.UiBorder, TriagePalette.UiTextPrimary, 0f, 40f, () => SubmitAIMessage("去医院挂号就诊前，我需要做哪些准备或空腹检查吗？"), flexW: 1f, usePill: true, fontSize: 13);
-            CreateStyledButton("QP3", quickRow.transform, "是否需急诊", TriagePalette.UiSurface, TriagePalette.UiBorder, TriagePalette.UiTextPrimary, 0f, 40f, () => SubmitAIMessage("出现哪些伴随信号说明我应该立刻去急诊科？"), flexW: 1f, usePill: true, fontSize: 13);
+            var qp1 = CreateStyledButton("QP1", quickRow.transform, "解读当前症状", TriagePalette.UiSurface, TriagePalette.UiBorder, TriagePalette.UiTextPrimary, 0f, 40f,
+                () => SubmitAIMessage(AppLocalization.T("请结合我选中的人体部位和症状，用简洁4项给出建议。", "Based on my selected body part and symptoms, give concise 4-block triage guidance.")),
+                flexW: 1f, usePill: true, fontSize: 13);
+            BindLoc(qp1.Label, "解读当前症状", "Analyze");
+            var qp2 = CreateStyledButton("QP2", quickRow.transform, "就诊前注意", TriagePalette.UiSurface, TriagePalette.UiBorder, TriagePalette.UiTextPrimary, 0f, 40f,
+                () => SubmitAIMessage(AppLocalization.T("去医院就诊前需要哪些关键准备？", "What key preparations should I make before my visit?")),
+                flexW: 1f, usePill: true, fontSize: 13);
+            BindLoc(qp2.Label, "就诊前注意", "Visit Prep");
+            var qp3 = CreateStyledButton("QP3", quickRow.transform, "是否需急诊", TriagePalette.UiSurface, TriagePalette.UiBorder, TriagePalette.UiTextPrimary, 0f, 40f,
+                () => SubmitAIMessage(AppLocalization.T("出现哪些红旗信号需要立刻急诊？", "Which red-flag symptoms require immediate ER care?")),
+                flexW: 1f, usePill: true, fontSize: 13);
+            BindLoc(qp3.Label, "是否需急诊", "ER Signs");
 
             // Input Row
             var inputRow = new GameObject("ChatInputRow", typeof(RectTransform));
@@ -934,10 +1034,12 @@ namespace SmartTriage.UI
             irHlg.childForceExpandHeight = false;
 
             _chatInput = CreateInputField("ChatInput", inputRow.transform, "描述您的不适，让 AI 协助导诊...", 52f, false);
+            BindPlaceholder(_chatInput, "描述您的不适，让 AI 协助导诊...", "Describe your symptoms...");
             SetLayoutElement(_chatInput.gameObject, flexW: 1f, prefH: 52f);
             _chatInput.onSubmit.AddListener(_ => OnClickSendChat());
 
             var sendBtnRef = CreateStyledButton("SendChatBtn", inputRow.transform, "发送", TriagePalette.UiAccentTeal, Color.clear, Color.white, 84f, 52f, OnClickSendChat, fontSize: 16, bold: true);
+            BindLoc(sendBtnRef.Label, "发送", "Send");
             _chatSendBtn = sendBtnRef.Button;
 
             BuildAISettingsView(drawer.transform);
@@ -946,7 +1048,7 @@ namespace SmartTriage.UI
             Canvas.ForceUpdateCanvases();
             Vector2 cSize = _rootCanvasRect.rect.size;
             if (cSize.x < 100f) cSize = new Vector2(1920f, 1080f);
-            float capsuleW = 186f;
+            float capsuleW = 214f;
             float capsuleH = 58f;
             float bx = cSize.x * 0.5f - RightDrawerWidth - capsuleW * 0.5f - 26f;
             float by = -cSize.y * 0.5f + 49f;
@@ -1001,9 +1103,10 @@ namespace SmartTriage.UI
             ciRt.offsetMin = new Vector2(7f, 7f);
             ciRt.offsetMax = new Vector2(-7f, -7f);
 
-            var bubbleLbl = CreateText("BubbleIconText", bubbleGo.transform, "AI 导诊助手", 17, FontStyles.Bold, TriagePalette.UiTextPrimary);
+            var bubbleLbl = CreateText("BubbleIconText", bubbleGo.transform, "AI 导诊助手", 16, FontStyles.Bold, TriagePalette.UiTextPrimary);
+            BindLoc(bubbleLbl, "AI 导诊助手", "AI Assistant");
             bubbleLbl.alignment = TextAlignmentOptions.MidlineLeft;
-            SetLayoutElement(bubbleLbl.gameObject, prefW: 102f, prefH: 36f);
+            SetLayoutElement(bubbleLbl.gameObject, prefW: 130f, prefH: 36f);
 
             _aiBubble = bubbleGo.AddComponent<DraggableAssistantBubble>();
             _aiBubble.Setup(drawerRt, _rootCanvasRect, ringRt);
@@ -1027,6 +1130,7 @@ namespace SmartTriage.UI
             vlg.padding = new RectOffset(4, 10, 6, 12);
 
             var intro = CreateText("CfgIntro", content, "自定义大模型 API（兼容 DeepSeek / OpenAI / 本地 Ollama）", 15, FontStyles.Bold, TriagePalette.UiAccentTeal);
+            BindLoc(intro, "自定义大模型 API（兼容 DeepSeek / OpenAI / 本地 Ollama）", "Custom LLM API (DeepSeek / OpenAI / Ollama)");
             SetLayoutElement(intro.gameObject, prefH: 26f);
 
             var presetRow = CreateHorizontalRow("PresetRow", content, 40f, 6f);
@@ -1082,8 +1186,10 @@ namespace SmartTriage.UI
             _settingsStatusText = CreateText("CfgStatus", content, "提示：配置将安全保存在本机，不会上传第三方。", 13, FontStyles.Normal, TriagePalette.UiTextSecondary);
 
             var btnRow = CreateHorizontalRow("CfgBtnRow", content, 46f, 10f);
-            CreateStyledButton("TestApiBtn", btnRow.transform, "测试连通性", TriagePalette.UiSurface, TriagePalette.UiBorder, TriagePalette.UiTextPrimary, 0f, 46f, OnClickTestAPI, flexW: 1f, fontSize: 15);
-            CreateStyledButton("SaveApiBtn", btnRow.transform, "保存并返回对话", TriagePalette.UiAccentTeal, Color.clear, Color.white, 0f, 46f, OnClickSaveAPI, flexW: 1f, fontSize: 15, bold: true);
+            var testApiBtn = CreateStyledButton("TestApiBtn", btnRow.transform, "测试连通性", TriagePalette.UiSurface, TriagePalette.UiBorder, TriagePalette.UiTextPrimary, 0f, 46f, OnClickTestAPI, flexW: 1f, fontSize: 15);
+            BindLoc(testApiBtn.Label, "测试连通性", "Test API");
+            var saveApiBtn = CreateStyledButton("SaveApiBtn", btnRow.transform, "保存并返回对话", TriagePalette.UiAccentTeal, Color.clear, Color.white, 0f, 46f, OnClickSaveAPI, flexW: 1f, fontSize: 15, bold: true);
+            BindLoc(saveApiBtn.Label, "保存并返回对话", "Save & Return");
 
             _settingsViewRoot.SetActive(false);
         }
@@ -1091,6 +1197,116 @@ namespace SmartTriage.UI
         // =========================================================================
         // EVENT HANDLERS & STATE SYNC
         // =========================================================================
+        private void HandleGenderChanged(BodyGender gender)
+        {
+            UpdateGenderToggleVisuals(gender);
+            if (bodyController != null && bodyController.SelectedPart != null)
+            {
+                PopulateSymptomChips(bodyController.SelectedPart, preserveSelected: true);
+            }
+        }
+
+        private void HandleLanguageChanged(AppLanguage lang)
+        {
+            UpdateLangToggleVisuals(lang);
+            foreach (var refresh in _localizedRefreshers)
+                refresh?.Invoke();
+
+            // Refresh dynamic sibling room number labels inside 3D hospital map
+            foreach (var room in HospitalDirectory.Rooms)
+            {
+                if (_modalSiblingRoomTexts.TryGetValue(room.roomId, out var rTxt) && rTxt != null)
+                    rTxt.text = room.LocalizedRoomNumber;
+            }
+
+            if (bodyController != null && bodyController.SelectedPart != null)
+            {
+                var part = bodyController.SelectedPart;
+                var region = AnatomyDatabase.GetRegion(part.regionId);
+                _explodedRegionHeader.text = AppLocalization.T($"{region.displayName} · 分层结构", $"{region.LocalizedName} · Layers");
+                if (_selectedRegionTag != null)
+                    _selectedRegionTag.text = $"{region.LocalizedName} · {GetLayerName(part.layer)}";
+                _selectedPartTitle.text = part.LocalizedName;
+                _selectedPartDesc.text = part.LocalizedDescription;
+                PopulateExplodedLayerCards(part.regionId);
+                PopulateSymptomChips(part, preserveSelected: true);
+            }
+            else
+            {
+                RefreshOverviewUI();
+            }
+
+            HandlePartHovered(bodyController != null ? bodyController.HoveredPart : null);
+            RefreshAIProviderBadge();
+
+            if (_lastResult != null)
+            {
+                TriageEngine.RefreshLocalizedText(_lastResult);
+                RenderResultCard(_lastResult);
+                if (_triageModalOverlay != null && _triageModalOverlay.activeSelf)
+                {
+                    PopulateModalContent(_lastResult, _modalActiveRoom != null ? _modalActiveRoom.departmentName : _lastResult.primaryDepartment, _modalDeptIsEmergency);
+                }
+            }
+
+            if (_settingsViewRoot != null && _settingsViewRoot.activeSelf && aiClient != null && CustomAIClient.IsDefaultPrompt(_systemPromptInput.text))
+            {
+                _systemPromptInput.text = aiClient.GetEffectiveSystemPrompt();
+            }
+        }
+
+        private void UpdateGenderToggleVisuals(BodyGender gender)
+        {
+            int activeIdx = gender == BodyGender.Female ? 1 : 0;
+            for (int i = 0; i < _genderBtns.Count; i++)
+            {
+                bool active = i == activeIdx;
+                var b = _genderBtns[i];
+                if (b.Background != null) b.Background.color = active ? TriagePalette.UiAccentTeal : Color.clear;
+                if (b.Label != null)
+                {
+                    b.Label.color = active ? Color.white : TriagePalette.UiTextSecondary;
+                    b.Label.fontStyle = active ? FontStyles.Bold : FontStyles.Normal;
+                }
+            }
+        }
+
+        private void UpdateLangToggleVisuals(AppLanguage lang)
+        {
+            int activeIdx = lang == AppLanguage.EnUS ? 1 : 0;
+            for (int i = 0; i < _langBtns.Count; i++)
+            {
+                bool active = i == activeIdx;
+                var b = _langBtns[i];
+                if (b.Background != null) b.Background.color = active ? TriagePalette.UiAccentTeal : Color.clear;
+                if (b.Label != null)
+                {
+                    b.Label.color = active ? Color.white : TriagePalette.UiTextSecondary;
+                    b.Label.fontStyle = active ? FontStyles.Bold : FontStyles.Normal;
+                }
+            }
+        }
+
+        private void BindLoc(TextMeshProUGUI tmp, string zh, string en)
+        {
+            if (tmp == null) return;
+            tmp.text = AppLocalization.T(zh, en);
+            _localizedRefreshers.Add(() =>
+            {
+                if (tmp != null) tmp.text = AppLocalization.T(zh, en);
+            });
+        }
+
+        private void BindPlaceholder(TMP_InputField input, string zh, string en)
+        {
+            if (input == null || !(input.placeholder is TextMeshProUGUI ph)) return;
+            ph.text = AppLocalization.T(zh, en);
+            _localizedRefreshers.Add(() =>
+            {
+                if (ph != null) ph.text = AppLocalization.T(zh, en);
+            });
+        }
+
         private void HandleRegionChanged(BodyRegionId? regionId)
         {
             if (!regionId.HasValue)
@@ -1102,7 +1318,7 @@ namespace SmartTriage.UI
             var region = AnatomyDatabase.GetRegion(regionId.Value);
             cameraController?.FocusOnRegion(region);
 
-            _explodedRegionHeader.text = $"{region.displayName} · 分层结构";
+            _explodedRegionHeader.text = AppLocalization.T($"{region.displayName} · 分层结构", $"{region.LocalizedName} · Layers");
             _explodedLayerPanel.SetActive(true);
             UpdateQuickRegionVisuals(regionId.Value);
             UpdateStepperState(1);
@@ -1120,14 +1336,14 @@ namespace SmartTriage.UI
 
             var region = AnatomyDatabase.GetRegion(part.regionId);
             if (_selectedRegionTag != null)
-                _selectedRegionTag.text = $"{region.displayName} · {GetLayerChineseName(part.layer)}";
-            _selectedPartTitle.text = part.displayName;
-            _selectedPartDesc.text = part.description;
+                _selectedRegionTag.text = $"{region.LocalizedName} · {GetLayerName(part.layer)}";
+            _selectedPartTitle.text = part.LocalizedName;
+            _selectedPartDesc.text = part.LocalizedDescription;
 
             UpdateQuickRegionVisuals(part.regionId);
             UpdateStepperState(1);
             PopulateExplodedLayerCards(part.regionId);
-            PopulateSymptomChips(part);
+            PopulateSymptomChips(part, preserveSelected: false);
             _resultCardRoot.SetActive(false);
             _lastResult = null;
             RebuildParentLayouts(_symptomChipContainer);
@@ -1138,25 +1354,25 @@ namespace SmartTriage.UI
             if (hovered == null)
             {
                 _hoverTipText.text = bodyController != null && bodyController.ExpandedRegion.HasValue
-                    ? "已分层展开：点击精细器官/骨骼 · 单指拖动旋转视角"
-                    : "单指拖动旋转 · 双指捏合缩放 · 点击部位展开";
+                    ? AppLocalization.T("已分层展开：点击精细器官/骨骼 · 拖动旋转视角", "Expanded: tap organ/bone · drag to rotate")
+                    : AppLocalization.T("拖动旋转 · 滚轮/双指缩放 · 点击部位展开", "Drag to rotate · scroll/pinch to zoom · click part");
                 return;
             }
 
             var region = AnatomyDatabase.GetRegion(hovered.regionId);
             bool expanded = bodyController != null && bodyController.ExpandedRegion == hovered.regionId;
             _hoverTipText.text = expanded
-                ? $"精细部位：{hovered.displayName}（点击选定）"
-                : $"区域：{region.displayName} · {hovered.displayName}";
+                ? AppLocalization.T($"精细部位：{hovered.displayName}（点击选定）", $"Part: {hovered.LocalizedName} (click)")
+                : AppLocalization.T($"区域：{region.displayName} · {hovered.displayName}", $"{region.LocalizedName} · {hovered.LocalizedName}");
         }
 
         private void RefreshOverviewUI()
         {
             _explodedLayerPanel.SetActive(false);
             if (_selectedRegionTag != null)
-                _selectedRegionTag.text = "未选择";
-            _selectedPartTitle.text = "请点击左侧 3D 人体模型选择不适部位";
-            _selectedPartDesc.text = "支持自由旋转与缩放，点选对应解剖区域或下方快捷入口即可开启分层评估。";
+                _selectedRegionTag.text = AppLocalization.T("未选择", "None");
+            _selectedPartTitle.text = AppLocalization.T("请点击左侧 3D 人体模型选择不适部位", "Tap a body region on the 3D model");
+            _selectedPartDesc.text = AppLocalization.T("支持自由旋转与缩放，点选区域或快捷入口即可分层评估。", "Rotate & zoom freely; tap a region or quick button to explode layers.");
             ClearChildren(_symptomChipContainer);
             _selectedSymptoms.Clear();
             _symptomBtnRefs.Clear();
@@ -1269,7 +1485,7 @@ namespace SmartTriage.UI
                 CreateStyledButton(
                     $"LayerItem_{part.partId}",
                     _explodedLayerListRoot,
-                    $"[{tag}]  {part.displayName}",
+                    $"[{tag}]  {part.LocalizedName}",
                     bg,
                     border,
                     txtCol,
@@ -1278,38 +1494,47 @@ namespace SmartTriage.UI
                     () => bodyController?.SelectPartById(pCapture.partId),
                     flexW: 1f,
                     usePill: false,
-                    fontSize: 15,
+                    fontSize: 14,
                     bold: isSel,
                     alignLeft: true);
             }
             RebuildParentLayouts(_explodedLayerListRoot);
         }
 
-        private void PopulateSymptomChips(AnatomicalPartInfo part)
+        private void PopulateSymptomChips(AnatomicalPartInfo part, bool preserveSelected = false)
         {
+            var prevSelected = preserveSelected ? new HashSet<SymptomOption>(_selectedSymptoms) : new HashSet<SymptomOption>();
             ClearChildren(_symptomChipContainer);
             _selectedSymptoms.Clear();
             _symptomBtnRefs.Clear();
 
-            if (part == null || part.symptoms == null) return;
-            foreach (var sym in part.symptoms)
+            var gender = bodyController != null ? bodyController.CurrentGender : BodyGender.Male;
+            var visibleSymptoms = AnatomyDatabase.GetVisibleSymptoms(part, gender);
+            if (visibleSymptoms == null) return;
+
+            foreach (var sym in visibleSymptoms)
             {
                 var symCapture = sym;
-                string prefix = sym.isRedFlag ? "● [急症信号] " : "+ ";
+                bool active = prevSelected.Contains(sym);
+                if (active) _selectedSymptoms.Add(sym);
+
+                string prefix = sym.isRedFlag ? AppLocalization.T("● [急症] ", "● [ER] ") : "+ ";
                 var btn = CreateStyledButton(
                     $"Sym_{sym.label}",
                     _symptomChipContainer,
-                    prefix + sym.label,
-                    TriagePalette.UiSurface,
-                    sym.isRedFlag ? new Color(0.86f, 0.15f, 0.15f, 0.45f) : TriagePalette.UiBorder,
-                    sym.isRedFlag ? TriagePalette.UrgencyEmergency : TriagePalette.UiTextPrimary,
+                    prefix + sym.LocalizedLabel,
+                    active ? (sym.isRedFlag ? TriagePalette.UrgencyEmergencySoft : TriagePalette.UiAccentTealSoft) : TriagePalette.UiSurface,
+                    active ? (sym.isRedFlag ? TriagePalette.UrgencyEmergency : TriagePalette.UiAccentTeal)
+                           : (sym.isRedFlag ? new Color(0.86f, 0.15f, 0.15f, 0.45f) : TriagePalette.UiBorder),
+                    active ? (sym.isRedFlag ? TriagePalette.UrgencyEmergency : TriagePalette.UiAccentTealHover)
+                           : (sym.isRedFlag ? TriagePalette.UrgencyEmergency : TriagePalette.UiTextPrimary),
                     0f,
-                    48f,
+                    46f,
                     () => ToggleSymptomChip(symCapture),
                     flexW: 1f,
                     usePill: false,
-                    fontSize: 15,
-                    bold: false,
+                    fontSize: 14,
+                    bold: active,
                     alignLeft: true);
                 _symptomBtnRefs[symCapture] = btn;
             }
@@ -1354,8 +1579,8 @@ namespace SmartTriage.UI
             {
                 _resultCardRoot.SetActive(true);
                 _urgencyBannerBg.color = TriagePalette.UrgencyPrompt;
-                _urgencyBannerText.text = "请先点击左侧人体模型或快捷部位，或在输入框填写症状";
-                _primaryDeptText.text = "待定位部位 / 症状";
+                _urgencyBannerText.text = AppLocalization.T("请先选择部位或输入症状", "Select a body part or enter symptoms first");
+                _primaryDeptText.text = AppLocalization.T("待定位部位 / 症状", "Pending selection");
                 _secondaryDeptText.text = "";
                 _reasoningText.text = "";
                 _prepAdviceText.text = "";
@@ -1370,27 +1595,34 @@ namespace SmartTriage.UI
                 selectedList,
                 customText,
                 _severityLevel,
-                DurationLabels[_durationIndex]);
+                _durationIndex);
 
+            RenderResultCard(_lastResult);
+            UpdateStepperState(2);
+            ScrollRightDrawerToBottom();
+            OpenTriageResultModal(_lastResult);
+        }
+
+        private void RenderResultCard(TriageResult res)
+        {
+            if (res == null) return;
             _resultCardRoot.SetActive(true);
-            _urgencyBannerBg.color = _lastResult.urgency switch
+            _urgencyBannerBg.color = res.urgency switch
             {
                 TriageUrgency.Emergency => TriagePalette.UrgencyEmergency,
                 TriageUrgency.Prompt => TriagePalette.UrgencyPrompt,
                 _ => TriagePalette.UrgencyRoutine
             };
-            _urgencyBannerText.text = _lastResult.urgencyLabel;
-            _primaryDeptText.text = _lastResult.primaryDepartment;
-            _secondaryDeptText.text = _lastResult.secondaryDepartments.Count > 0
-                ? $"备选关联科室：{string.Join("  /  ", _lastResult.secondaryDepartments)}"
-                : "暂无额外备选科室";
-            _reasoningText.text = $"分诊依据：{_lastResult.reasoning}";
-            _prepAdviceText.text = $"就诊准备：{_lastResult.prepAdvice}";
-
-            UpdateStepperState(2);
+            _urgencyBannerText.text = res.urgencyLabel;
+            _primaryDeptText.text = res.LocalizedPrimaryDepartment;
+            _primaryDeptText.color = res.isEmergency ? TriagePalette.UrgencyEmergency : TriagePalette.UiAccentTeal;
+            var secLoc = res.GetLocalizedSecondaryDepartments();
+            _secondaryDeptText.text = secLoc.Count > 0
+                ? AppLocalization.T($"备选：{string.Join(" / ", secLoc)}", $"Backup: {string.Join(" / ", secLoc)}")
+                : AppLocalization.T("无额外备选科室", "No backup department");
+            _reasoningText.text = res.reasoning;
+            _prepAdviceText.text = AppLocalization.T($"• 准备：{res.prepAdvice}", $"• Prep: {res.prepAdvice}");
             RebuildParentLayouts(_resultCardRoot.transform);
-            ScrollRightDrawerToBottom();
-            OpenTriageResultModal(_lastResult);
         }
 
         // =========================================================================
@@ -1446,6 +1678,7 @@ namespace SmartTriage.UI
             hHlg.childForceExpandHeight = false;
 
             var titleTmp = CreateText("ModalTitle", header.transform, "智能导诊结果 · 医院 3D 科室导航", 20, FontStyles.Bold, TriagePalette.UiTextPrimary);
+            BindLoc(titleTmp, "智能导诊结果 · 医院 3D 科室导航", "Triage Result · 3D Hospital Map");
             titleTmp.alignment = TextAlignmentOptions.MidlineLeft;
             SetLayoutElement(titleTmp.gameObject, prefW: 365f, prefH: 40f);
 
@@ -1465,7 +1698,7 @@ namespace SmartTriage.UI
             spacer.transform.SetParent(header.transform, false);
             SetLayoutElement(spacer, flexW: 1f, prefH: 20f);
 
-            CreateStyledButton(
+            var closeModalBtn = CreateStyledButton(
                 "CloseModalBtn",
                 header.transform,
                 "关闭窗口",
@@ -1478,6 +1711,7 @@ namespace SmartTriage.UI
                 usePill: true,
                 fontSize: 15,
                 bold: true);
+            BindLoc(closeModalBtn.Label, "关闭窗口", "Close");
 
             // Main Split Body: Left Triage Summary (430px) + Right 3D Virtual Hospital Map (flexW: 1)
             var body = new GameObject("ModalBody", typeof(RectTransform));
@@ -1505,6 +1739,7 @@ namespace SmartTriage.UI
             lcVlg.padding = new RectOffset(4, 8, 4, 10);
 
             var deptCap = CreateText("ModalDeptCap", leftContent, "建议优先挂号科室", 14, FontStyles.Bold, TriagePalette.UiTextSecondary);
+            BindLoc(deptCap, "建议优先挂号科室", "Recommended Department");
             SetLayoutElement(deptCap.gameObject, prefH: 22f);
 
             _modalPrimaryDeptText = CreateText("ModalPrimaryDept", leftContent, "心血管内科", 28, FontStyles.Bold, TriagePalette.UiAccentTeal);
@@ -1520,6 +1755,7 @@ namespace SmartTriage.UI
             rpVlg.childForceExpandHeight = false;
 
             var plaqueTitle = CreateText("PlaqueCaption", roomPlaque.transform, "诊室精确位置（已在右侧 3D 地图高亮）", 13, FontStyles.Bold, TriagePalette.UiAccentTealHover);
+            BindLoc(plaqueTitle, "诊室精确位置（右侧橘色高亮）", "Room Location (Highlighted in Orange)");
             SetLayoutElement(plaqueTitle.gameObject, prefH: 20f);
 
             _modalFloorRoomText = CreateText("ModalFloorRoom", roomPlaque.transform, "2楼 · 201室", 26, FontStyles.Bold, TriagePalette.UiTextPrimary);
@@ -1528,6 +1764,7 @@ namespace SmartTriage.UI
 
             // Department Switcher Chips (Primary + Secondary Departments clickable to inspect on 3D map)
             var swCap = CreateText("ModalSwitchCap", leftContent, "切换查看关联科室在 3D 医院中的位置：", 13, FontStyles.Bold, TriagePalette.UiTextSecondary);
+            BindLoc(swCap, "切换查看关联科室：", "Switch Department on 3D Map:");
             SetLayoutElement(swCap.gameObject, prefH: 20f);
 
             var swRoot = new GameObject("ModalDeptSwitchRoot", typeof(RectTransform));
@@ -1571,6 +1808,7 @@ namespace SmartTriage.UI
                 usePill: false,
                 fontSize: 15,
                 bold: true);
+            BindLoc(modalAiBtn.Label, "发给 AI 问诊助手获取深度建议", "Ask AI Assistant");
             var maiRt = modalAiBtn.Button.GetComponent<RectTransform>();
             maiRt.anchorMin = new Vector2(0f, 0f);
             maiRt.anchorMax = new Vector2(1f, 0f);
@@ -1603,14 +1841,15 @@ namespace SmartTriage.UI
             mtHlg.childForceExpandHeight = false;
 
             var mapTitle = CreateText("MapBarLabel", mapToolbar.transform, "虚拟 3D 医院楼层图", 16, FontStyles.Bold, TriagePalette.UiTextPrimary);
+            BindLoc(mapTitle, "虚拟 3D 医院楼层图", "3D Hospital Map");
             mapTitle.alignment = TextAlignmentOptions.MidlineLeft;
             SetLayoutElement(mapTitle.gameObject, prefW: 162f, prefH: 34f);
 
             _modalFloorBtns.Clear();
-            void AddFloorBtn(string btnName, string label, float w, int idx, Action action)
+            void AddFloorBtn(string btnName, string labelZh, string labelEn, float w, int idx, Action action)
             {
                 var b = CreateStyledButton(
-                    btnName, mapToolbar.transform, label,
+                    btnName, mapToolbar.transform, labelZh,
                     idx == 0 ? TriagePalette.UiAccentTeal : TriagePalette.UiSurface,
                     TriagePalette.UiBorder,
                     idx == 0 ? TriagePalette.UiTextOnAccent : TriagePalette.UiTextPrimary,
@@ -1619,24 +1858,26 @@ namespace SmartTriage.UI
                         action();
                         UpdateModalFloorButtons(idx);
                     }, usePill: true, fontSize: 13, bold: idx == 0);
+                BindLoc(b.Label, labelZh, labelEn);
                 _modalFloorBtns.Add(b);
             }
 
-            AddFloorBtn("MapModeFocus", "智能定位", 82f, 0, () => _hospitalMap.SetViewMode(HospitalMapViewMode.FocusTargetFloor));
-            AddFloorBtn("MapModeAll", "全景4层", 78f, 1, () => _hospitalMap.SetViewMode(HospitalMapViewMode.AllFloorsExploded));
-            AddFloorBtn("MapFloor1", "1F", 46f, 2, () => _hospitalMap.SetViewMode(HospitalMapViewMode.SingleFloorOnly, 1));
-            AddFloorBtn("MapFloor2", "2F", 46f, 3, () => _hospitalMap.SetViewMode(HospitalMapViewMode.SingleFloorOnly, 2));
-            AddFloorBtn("MapFloor3", "3F", 46f, 4, () => _hospitalMap.SetViewMode(HospitalMapViewMode.SingleFloorOnly, 3));
-            AddFloorBtn("MapFloor4", "4F", 46f, 5, () => _hospitalMap.SetViewMode(HospitalMapViewMode.SingleFloorOnly, 4));
+            AddFloorBtn("MapModeFocus", "智能定位", "Focus", 82f, 0, () => _hospitalMap.SetViewMode(HospitalMapViewMode.FocusTargetFloor));
+            AddFloorBtn("MapModeAll", "全景4层", "All 4F", 78f, 1, () => _hospitalMap.SetViewMode(HospitalMapViewMode.AllFloorsExploded));
+            AddFloorBtn("MapFloor1", "1F", "1F", 46f, 2, () => _hospitalMap.SetViewMode(HospitalMapViewMode.SingleFloorOnly, 1));
+            AddFloorBtn("MapFloor2", "2F", "2F", 46f, 3, () => _hospitalMap.SetViewMode(HospitalMapViewMode.SingleFloorOnly, 2));
+            AddFloorBtn("MapFloor3", "3F", "3F", 46f, 4, () => _hospitalMap.SetViewMode(HospitalMapViewMode.SingleFloorOnly, 3));
+            AddFloorBtn("MapFloor4", "4F", "4F", 46f, 5, () => _hospitalMap.SetViewMode(HospitalMapViewMode.SingleFloorOnly, 4));
 
             var mtSpacer = new GameObject("MapSpacer", typeof(RectTransform));
             mtSpacer.transform.SetParent(mapToolbar.transform, false);
             SetLayoutElement(mtSpacer, flexW: 1f, prefH: 20f);
 
-            CreateStyledButton(
+            var mapResetBtn = CreateStyledButton(
                 "MapResetCamBtn", mapToolbar.transform, "重置视角",
                 TriagePalette.UiSurface, TriagePalette.UiBorder, TriagePalette.UiTextPrimary,
-                80f, 34f, () => _hospitalMap.ResetOrbitView(), usePill: true, fontSize: 13);
+                84f, 34f, () => _hospitalMap.ResetOrbitView(), usePill: true, fontSize: 13);
+            BindLoc(mapResetBtn.Label, "重置视角", "Reset");
 
             // 3D Map RenderTexture Viewport
             var vpFrame = CreateRoundedCard("MapViewportFrame", rightPanel.transform, TriagePalette.FromHex("#EBF3F2"), TriagePalette.UiBorder, usePill: false, withShadow: false);
@@ -1659,6 +1900,7 @@ namespace SmartTriage.UI
 
             // Sibling room number labels on the active floor (so every room shows its room number like 202室/203室)
             _modalSiblingRoomTags.Clear();
+            _modalSiblingRoomTexts.Clear();
             foreach (var room in HospitalDirectory.Rooms)
             {
                 var rTagGo = CreateRoundedCard($"RoomNumTag_{room.roomId}", vpFrame.transform, new Color(1f, 1f, 1f, 0.88f), TriagePalette.UiBorder, usePill: true, withShadow: false);
@@ -1666,14 +1908,15 @@ namespace SmartTriage.UI
                 rRt.anchorMin = new Vector2(0.5f, 0.5f);
                 rRt.anchorMax = new Vector2(0.5f, 0.5f);
                 rRt.pivot = new Vector2(0.5f, 0.5f);
-                rRt.sizeDelta = new Vector2(68f, 24f);
+                rRt.sizeDelta = new Vector2(72f, 24f);
                 rTagGo.GetComponent<UnityEngine.UI.Image>().raycastTarget = false;
 
-                var rTxt = CreateText("Num", rTagGo.transform, room.roomNumber, 12, FontStyles.Bold, TriagePalette.UiTextSecondary);
+                var rTxt = CreateText("Num", rTagGo.transform, room.LocalizedRoomNumber, 12, FontStyles.Bold, TriagePalette.UiTextSecondary);
                 rTxt.alignment = TextAlignmentOptions.Center;
                 StretchFull(rTxt.GetComponent<RectTransform>());
                 rTagGo.SetActive(false);
                 _modalSiblingRoomTags[room.roomId] = rRt;
+                _modalSiblingRoomTexts[room.roomId] = rTxt;
             }
 
             // Floating 1F Main Entrance Tag inside Viewport
@@ -1682,10 +1925,11 @@ namespace SmartTriage.UI
             _modalEntrancePinRt.anchorMin = new Vector2(0.5f, 0.5f);
             _modalEntrancePinRt.anchorMax = new Vector2(0.5f, 0.5f);
             _modalEntrancePinRt.pivot = new Vector2(0.5f, 0.5f);
-            _modalEntrancePinRt.sizeDelta = new Vector2(126f, 28f);
+            _modalEntrancePinRt.sizeDelta = new Vector2(132f, 28f);
             entGo.GetComponent<UnityEngine.UI.Image>().raycastTarget = false;
 
             var entTxt = CreateText("EntrancePinText", entGo.transform, "1F 门诊大厅入口", 12, FontStyles.Bold, TriagePalette.UiAccentSky);
+            BindLoc(entTxt, "1F 门诊大厅入口", "1F Main Lobby");
             entTxt.alignment = TextAlignmentOptions.Center;
             StretchFull(entTxt.GetComponent<RectTransform>());
 
@@ -1695,10 +1939,11 @@ namespace SmartTriage.UI
             _modalElevatorPinRt.anchorMin = new Vector2(0.5f, 0.5f);
             _modalElevatorPinRt.anchorMax = new Vector2(0.5f, 0.5f);
             _modalElevatorPinRt.pivot = new Vector2(0.5f, 0.5f);
-            _modalElevatorPinRt.sizeDelta = new Vector2(88f, 26f);
+            _modalElevatorPinRt.sizeDelta = new Vector2(96f, 26f);
             elevGo.GetComponent<UnityEngine.UI.Image>().raycastTarget = false;
 
             var elevTxt = CreateText("ElevatorPinText", elevGo.transform, "中央电梯", 12, FontStyles.Bold, TriagePalette.UiAccentSky);
+            BindLoc(elevTxt, "中央电梯", "Elevator");
             elevTxt.alignment = TextAlignmentOptions.Center;
             StretchFull(elevTxt.GetComponent<RectTransform>());
 
@@ -1729,6 +1974,9 @@ namespace SmartTriage.UI
             var legTxt = CreateText("MapLegendText", legendBar.transform,
                 "橘色高亮房间：目标就诊诊室   |   金色虚线：1F入口 -> 中央电梯 -> 目标诊室   |   拖拽画面可旋转3D楼层 · 滚轮缩放",
                 13, FontStyles.Normal, TriagePalette.UiTextSecondary);
+            BindLoc(legTxt,
+                "橘色高亮房间：目标诊室   |   金色虚线：1F入口 → 电梯 → 目标诊室   |   拖拽旋转 · 滚轮缩放",
+                "Orange room: Target clinic   |   Gold dashes: 1F Lobby → Elevator → Room   |   Drag to rotate · Scroll to zoom");
             legTxt.alignment = TextAlignmentOptions.MidlineLeft;
             StretchFull(legTxt.GetComponent<RectTransform>());
 
@@ -1738,7 +1986,16 @@ namespace SmartTriage.UI
         public void OpenTriageResultModal(TriageResult result)
         {
             if (result == null || _triageModalOverlay == null) return;
+            _lastResult = result;
+            TriageEngine.RefreshLocalizedText(result);
+            PopulateModalContent(result, result.primaryDepartment, result.isEmergency);
+            _triageModalOverlay.SetActive(true);
+            _triageModalOverlay.transform.SetAsLastSibling();
+            _hospitalMap.SetMapRenderingActive(true);
+        }
 
+        private void PopulateModalContent(TriageResult result, string activeDeptZh, bool activeIsEmerg)
+        {
             _modalUrgencyBg.color = result.urgency switch
             {
                 TriageUrgency.Emergency => TriagePalette.UrgencyEmergency,
@@ -1746,12 +2003,11 @@ namespace SmartTriage.UI
                 _ => TriagePalette.UrgencyRoutine
             };
             _modalUrgencyText.text = result.urgencyLabel;
-            _modalPrimaryDeptText.text = result.primaryDepartment;
+            _modalPrimaryDeptText.text = result.LocalizedPrimaryDepartment;
             _modalPrimaryDeptText.color = result.isEmergency ? TriagePalette.UrgencyEmergency : TriagePalette.UiAccentTeal;
-            _modalReasoningText.text = $"分诊依据：{result.reasoning}";
-            _modalPrepText.text = $"就诊准备：{result.prepAdvice}";
+            _modalReasoningText.text = result.reasoning;
+            _modalPrepText.text = AppLocalization.T($"• 准备：{result.prepAdvice}", $"• Prep: {result.prepAdvice}");
 
-            // Populate clickable department chips so patient can inspect Primary + Secondary rooms on the 3D map
             ClearChildren(_modalDeptSwitchRoot);
             _modalDeptSwitchBtns.Clear();
             _modalDeptSwitchIsEmergency.Clear();
@@ -1765,18 +2021,21 @@ namespace SmartTriage.UI
                 }
             }
 
+            int selectedIdx = 0;
             for (int i = 0; i < deptsToShow.Count; i++)
             {
                 int btnIdx = i;
                 string dept = deptsToShow[i];
+                if (dept == activeDeptZh) selectedIdx = i;
                 var mappedRoom = HospitalDirectory.FindRoomForDepartment(dept);
                 bool isPrimary = i == 0;
                 bool isEmerg = (isPrimary && result.isEmergency) || dept.Contains("急诊");
-                string tag = isPrimary ? "[首推]" : "[备选]";
+                string tag = isPrimary ? AppLocalization.T("[首推]", "[Primary]") : AppLocalization.T("[备选]", "[Backup]");
+                string labelText = $"{tag} {AppLocalization.TranslateDepartment(dept)}  ({mappedRoom.LocalizedFloorRoom})";
                 var btnRef = CreateStyledButton(
                     $"ModalDeptChip_{i}",
                     _modalDeptSwitchRoot,
-                    $"{tag} {dept}  ({mappedRoom.floor}楼 {mappedRoom.roomNumber})",
+                    labelText,
                     TriagePalette.UiSurface,
                     TriagePalette.UiBorder,
                     TriagePalette.UiTextPrimary,
@@ -1789,19 +2048,15 @@ namespace SmartTriage.UI
                     },
                     flexW: 1f,
                     usePill: false,
-                    fontSize: 14,
+                    fontSize: 13,
                     bold: isPrimary,
                     alignLeft: true);
                 _modalDeptSwitchBtns.Add(btnRef);
                 _modalDeptSwitchIsEmergency.Add(isEmerg);
             }
 
-            _triageModalOverlay.SetActive(true);
-            _triageModalOverlay.transform.SetAsLastSibling();
-            _hospitalMap.SetMapRenderingActive(true);
-
-            FocusHospitalMapOnDepartment(result.primaryDepartment, result.isEmergency);
-            UpdateModalDeptSwitchVisuals(0);
+            FocusHospitalMapOnDepartment(activeDeptZh, activeIsEmerg);
+            UpdateModalDeptSwitchVisuals(selectedIdx);
             RebuildParentLayouts(_modalDeptSwitchRoot);
         }
 
@@ -1851,16 +2106,17 @@ namespace SmartTriage.UI
 
         private void FocusHospitalMapOnDepartment(string departmentName, bool isEmergency)
         {
+            _modalDeptIsEmergency = isEmergency;
             _modalActiveRoom = HospitalDirectory.FindRoomForDepartment(departmentName);
             _hospitalMap.HighlightRoom(_modalActiveRoom, isEmergency);
             UpdateModalFloorButtons(0);
 
-            _modalFloorRoomText.text = $"{_modalActiveRoom.floor}楼 · {_modalActiveRoom.roomNumber}";
-            _modalZoneDeptText.text = $"门诊楼 {_modalActiveRoom.wingZone} · {_modalActiveRoom.departmentName}";
-            _modalRouteHintText.text = $"院内路线：{_modalActiveRoom.routeHint}";
+            _modalFloorRoomText.text = _modalActiveRoom.LocalizedFloorRoom;
+            _modalZoneDeptText.text = $"{_modalActiveRoom.LocalizedWingZone} · {_modalActiveRoom.LocalizedDepartmentName}";
+            _modalRouteHintText.text = AppLocalization.T($"路线：{_modalActiveRoom.LocalizedRouteHint}", $"Route: {_modalActiveRoom.LocalizedRouteHint}");
 
             _modalRoomPinBg.color = isEmergency ? TriagePalette.FromHex("#EA580C") : TriagePalette.FromHex("#F97316");
-            _modalRoomPinText.text = $"{_modalActiveRoom.floor}楼 {_modalActiveRoom.roomNumber} · {_modalActiveRoom.departmentName}";
+            _modalRoomPinText.text = $"{_modalActiveRoom.LocalizedFloorRoom} · {_modalActiveRoom.LocalizedDepartmentName}";
         }
 
         private void UpdateModalFloorButtons(int activeIdx)
@@ -1962,25 +2218,34 @@ namespace SmartTriage.UI
         private string BuildClinicalContextSummary()
         {
             var sb = new StringBuilder();
+            bool en = AppLocalization.IsEnglish;
+            var gender = bodyController != null ? bodyController.CurrentGender : BodyGender.Male;
+            sb.AppendLine(en
+                ? $"- Sex: {(gender == BodyGender.Female ? "Female" : "Male")}"
+                : $"- 性别：{(gender == BodyGender.Female ? "女" : "男")}");
+
             var part = bodyController != null ? bodyController.SelectedPart : null;
             if (part != null)
             {
                 var region = AnatomyDatabase.GetRegion(part.regionId);
-                sb.AppendLine($"- 部位大区：{region.displayName}");
-                sb.AppendLine($"- 精细位置：{part.displayName}（{part.englishName}）");
+                sb.AppendLine(en ? $"- Region: {region.LocalizedName}" : $"- 大区：{region.displayName}");
+                sb.AppendLine(en ? $"- Part: {part.LocalizedName}" : $"- 位置：{part.displayName}");
             }
             if (_selectedSymptoms.Count > 0)
             {
                 var names = new List<string>();
-                foreach (var s in _selectedSymptoms) names.Add(s.label);
-                sb.AppendLine($"- 勾选症状：{string.Join("、", names)}");
+                foreach (var s in _selectedSymptoms) names.Add(s.LocalizedLabel);
+                sb.AppendLine(en ? $"- Symptoms: {string.Join(", ", names)}" : $"- 症状：{string.Join("、", names)}");
             }
             if (_customSymptomInput != null && !string.IsNullOrWhiteSpace(_customSymptomInput.text))
-                sb.AppendLine($"- 补充自述：{_customSymptomInput.text.Trim()}");
+                sb.AppendLine(en ? $"- Notes: {_customSymptomInput.text.Trim()}" : $"- 自述：{_customSymptomInput.text.Trim()}");
 
-            sb.AppendLine($"- 严重程度：{SeverityLabels[_severityLevel]}；持续时间：{DurationLabels[_durationIndex]}");
+            string sev = en ? TriageEngine.SeverityLabelsEn[_severityLevel] : TriageEngine.SeverityLabelsZh[_severityLevel];
+            string dur = en ? TriageEngine.DurationLabelsEn[_durationIndex] : TriageEngine.DurationLabelsZh[_durationIndex];
+            sb.AppendLine(en ? $"- Level: {sev}; Duration: {dur}" : $"- 程度：{sev}；持续：{dur}");
             if (_lastResult != null)
-                sb.AppendLine($"- 本地分诊初筛推荐科室：{_lastResult.primaryDepartment}（{_lastResult.urgencyLabel}）");
+                sb.AppendLine(en ? $"- Local Triage: {_lastResult.LocalizedPrimaryDepartment} ({_lastResult.urgencyLabel})"
+                                 : $"- 初筛科室：{_lastResult.primaryDepartment}（{_lastResult.urgencyLabel}）");
 
             return sb.ToString();
         }
@@ -2008,11 +2273,9 @@ namespace SmartTriage.UI
         // =========================================================================
         private void AddWelcomeAIMessage()
         {
-            AppendChatBubble(false,
-                "您好！我是您的智能导诊助手。\n" +
-                "• 您可以点按或拖动悬浮按钮到屏幕任意位置。\n" +
-                "• 选中3D人体部位和症状后，点击「发送病情给AI」即可获得详细就医建议。\n" +
-                "• 点击右上角【API设置】可接入 DeepSeek 或任意兼容接口。");
+            AppendChatBubble(false, AppLocalization.T(
+                "您好！我是智能导诊助手。\n• 拖动胶囊可自由移动位置\n• 选定 3D 部位后点【同步】获取简洁建议\n• 点右上角【API设置】可接入 DeepSeek",
+                "Hi! I'm your triage assistant.\n• Drag this capsule anywhere\n• Tap [Sync] after picking a 3D part\n• Open [API] to connect DeepSeek / OpenAI"));
         }
 
         private void OnClickSendChat()
@@ -2140,13 +2403,13 @@ namespace SmartTriage.UI
             if (_aiProviderBadge == null || aiClient == null) return;
             if (!aiClient.HasValidApiKey() && !aiClient.Config.endpointUrl.Contains("localhost"))
             {
-                _aiProviderBadge.text = "本地预问诊";
+                _aiProviderBadge.text = AppLocalization.T("本地预问诊", "Offline Mode");
                 _aiProviderBadge.color = TriagePalette.UiTextSecondary;
             }
             else
             {
                 _aiProviderBadge.text = string.IsNullOrWhiteSpace(aiClient.Config.modelName)
-                    ? "自定义API"
+                    ? AppLocalization.T("自定义API", "Custom API")
                     : aiClient.Config.modelName;
                 _aiProviderBadge.color = TriagePalette.UiAccentTeal;
             }
@@ -2186,9 +2449,9 @@ namespace SmartTriage.UI
             return go;
         }
 
-        private void CreateSectionHeader(Transform parent, string titleText, out TextMeshProUGUI rightTag)
+        private void CreateSectionHeader(Transform parent, string titleZh, string titleEn, out TextMeshProUGUI rightTag)
         {
-            var row = CreateHorizontalRow($"Hdr_{titleText}", parent, 26f, 8f);
+            var row = CreateHorizontalRow($"Hdr_{titleZh}", parent, 26f, 8f);
             var hlg = row.GetComponent<HorizontalLayoutGroup>();
             hlg.childAlignment = TextAnchor.MiddleLeft;
             hlg.childForceExpandHeight = false;
@@ -2202,9 +2465,10 @@ namespace SmartTriage.UI
             barImg.raycastTarget = false;
             SetLayoutElement(barGo, prefW: 4f, prefH: 18f);
 
-            var title = CreateText("Title", row.transform, titleText, 16, FontStyles.Bold, TriagePalette.UiAccentTeal);
+            var title = CreateText("Title", row.transform, titleZh, 16, FontStyles.Bold, TriagePalette.UiAccentTeal);
+            BindLoc(title, titleZh, titleEn);
             title.alignment = TextAlignmentOptions.MidlineLeft;
-            SetLayoutElement(title.gameObject, prefW: 160f, prefH: 24f);
+            SetLayoutElement(title.gameObject, prefW: 170f, prefH: 24f);
 
             rightTag = CreateText("StatusTag", row.transform, "", 13, FontStyles.Normal, TriagePalette.UiTextMuted);
             rightTag.alignment = TextAlignmentOptions.MidlineRight;
@@ -2518,20 +2782,20 @@ namespace SmartTriage.UI
                 Destroy(t.GetChild(i).gameObject);
         }
 
-        private static string GetLayerChineseName(AnatomyLayerType layer) => layer switch
+        private static string GetLayerName(AnatomyLayerType layer) => layer switch
         {
-            AnatomyLayerType.SurfaceSkin => "表层皮肤与浅表组织",
-            AnatomyLayerType.Skeletal => "骨骼与支架层",
-            AnatomyLayerType.DeepOrgan => "深层脏器 / 精细结构",
-            _ => "解剖结构"
+            AnatomyLayerType.SurfaceSkin => AppLocalization.T("表层皮肤与浅表组织", "Surface Skin"),
+            AnatomyLayerType.Skeletal => AppLocalization.T("骨骼与支架层", "Skeletal"),
+            AnatomyLayerType.DeepOrgan => AppLocalization.T("深层脏器 / 精细结构", "Deep Organ / Joint"),
+            _ => AppLocalization.T("解剖结构", "Anatomy")
         };
 
         private static string GetLayerShortTag(AnatomyLayerType layer) => layer switch
         {
-            AnatomyLayerType.SurfaceSkin => "表层",
-            AnatomyLayerType.Skeletal => "骨骼",
-            AnatomyLayerType.DeepOrgan => "深层",
-            _ => "部位"
+            AnatomyLayerType.SurfaceSkin => AppLocalization.T("表层", "Skin"),
+            AnatomyLayerType.Skeletal => AppLocalization.T("骨骼", "Bone"),
+            AnatomyLayerType.DeepOrgan => AppLocalization.T("深层", "Organ"),
+            _ => AppLocalization.T("部位", "Part")
         };
     }
 }

@@ -20,11 +20,52 @@ Shader "SmartTriage/MedicalSkinFresnel"
 
         Pass
         {
+            Name "SkinDepthPrepass"
+            Tags { "LightMode" = "SRPDefaultUnlit" }
+
+            ColorMask 0
+            ZWrite On
+            ZTest LEqual
+            Cull Back
+
+            HLSLPROGRAM
+            #pragma vertex vertDepth
+            #pragma fragment fragDepth
+
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+
+            struct AttributesDepth
+            {
+                float4 positionOS : POSITION;
+            };
+
+            struct VaryingsDepth
+            {
+                float4 positionCS : SV_POSITION;
+            };
+
+            VaryingsDepth vertDepth(AttributesDepth IN)
+            {
+                VaryingsDepth OUT;
+                OUT.positionCS = TransformObjectToHClip(IN.positionOS.xyz);
+                return OUT;
+            }
+
+            half4 fragDepth(VaryingsDepth IN) : SV_Target
+            {
+                return 0;
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
             Name "ForwardLitFresnel"
             Tags { "LightMode" = "UniversalForward" }
 
             Blend SrcAlpha OneMinusSrcAlpha
             ZWrite Off
+            ZTest LEqual
             Cull Back
 
             HLSLPROGRAM

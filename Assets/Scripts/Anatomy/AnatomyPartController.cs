@@ -14,9 +14,12 @@ namespace SmartTriage.Anatomy
         [SerializeField] private string serializedPartId;
         [SerializeField] private Color serializedBaseColor = Color.white;
         [SerializeField] private Material serializedMaterial;
+        [SerializeField] private Mesh maleMesh;
+        [SerializeField] private Mesh femaleMesh;
 
         public AnatomicalPartInfo Info { get; private set; }
 
+        private MeshFilter _meshFilter;
         private MeshRenderer _renderer;
         private MeshCollider _collider;
         private MaterialPropertyBlock _mpb;
@@ -56,6 +59,7 @@ namespace SmartTriage.Anatomy
             serializedBaseColor = baseColor;
             serializedMaterial = sharedMaterial;
 
+            _meshFilter = GetComponent<MeshFilter>();
             _renderer = GetComponent<MeshRenderer>();
             _collider = GetComponent<MeshCollider>();
             _mpb = new MaterialPropertyBlock();
@@ -74,6 +78,33 @@ namespace SmartTriage.Anatomy
             if (Application.isPlaying && _leaderLine == null)
                 SetupLeaderLine();
             ApplyVisuals(true);
+        }
+
+        public void SetGenderMeshes(Mesh male, Mesh female)
+        {
+            maleMesh = male;
+            femaleMesh = female;
+        }
+
+        public void ApplyGender(BodyGender gender)
+        {
+            Mesh target = gender == BodyGender.Female && femaleMesh != null ? femaleMesh : maleMesh;
+            if (target == null) return;
+
+            if (_meshFilter == null) _meshFilter = GetComponent<MeshFilter>();
+            if (_collider == null) _collider = GetComponent<MeshCollider>();
+
+            if (_meshFilter != null && _meshFilter.sharedMesh != target)
+                _meshFilter.sharedMesh = target;
+
+            if (_collider != null && _collider.sharedMesh != target)
+            {
+                bool wasEnabled = _collider.enabled;
+                _collider.enabled = false;
+                _collider.sharedMesh = target;
+                _collider.enabled = wasEnabled;
+            }
+            UpdateLeaderLine();
         }
 
         private void SetupLeaderLine()

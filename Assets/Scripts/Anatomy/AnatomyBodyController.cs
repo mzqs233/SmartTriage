@@ -15,10 +15,12 @@ namespace SmartTriage.Anatomy
         public event Action<BodyRegionId?> OnRegionChanged;
         public event Action<AnatomicalPartInfo> OnPartSelected;
         public event Action<AnatomicalPartInfo> OnPartHovered;
+        public event Action<BodyGender> OnGenderChanged;
 
         public BodyRegionId? ExpandedRegion { get; private set; }
         public AnatomicalPartInfo SelectedPart { get; private set; }
         public AnatomicalPartInfo HoveredPart { get; private set; }
+        public BodyGender CurrentGender { get; private set; } = BodyGender.Male;
         public int ActiveLayerFilter { get; private set; } = -1; // -1 = All
 
         private readonly List<AnatomyPartController> _parts = new List<AnatomyPartController>();
@@ -132,6 +134,19 @@ namespace SmartTriage.Anatomy
         {
             ActiveLayerFilter = layerFilter;
             RefreshAllPartStates();
+        }
+
+        public void SetGender(BodyGender gender)
+        {
+            if (CurrentGender == gender) return;
+            CurrentGender = gender;
+            foreach (var p in _parts)
+            {
+                if (p != null)
+                    p.ApplyGender(gender);
+            }
+            RefreshAllPartStates();
+            OnGenderChanged?.Invoke(CurrentGender);
         }
 
         public void ResetToOverview()
