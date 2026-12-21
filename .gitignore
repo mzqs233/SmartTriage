@@ -46,3 +46,8 @@ sysinfo.txt
 *.unitypackage
 *.app
 crashlytics-build.properties
+
+# Local presentation docs, demo video assets & helper scripts
+/Docs/
+/AgentScripts/
+*.blend1
